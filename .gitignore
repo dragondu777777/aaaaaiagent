@@ -1,0 +1,11 @@
+models/
+bin/
+python/
+fonts/
+g2pW/
+web/jobs/
+web/profile.json
+config.json
+__pycache__/
+*.pyc
+demo.mp4

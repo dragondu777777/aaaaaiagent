@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""
+商家探店短视频管线 v3（Linux / Windows 便携包共用）
+流程：素材(照片/视频) + 行业/店名/价格/地址/一句话需求
+  -> 口播文案(大模型优先, 行业模板兜底) -> TTS配音(多音色/语速)
+  -> 模板合成(9:16/标题条/价格条/字幕/BGM) -> 成片 + 发布标题
+
+用法：
+  python make_promo.py --shop "老王理发" --industry 理发 \
+      --need "新店开业,老师傅手艺好" --price "剪发15元" --address "小区门口" \
+      --voice huayan --speed 1.0 --bgm light \
+      --images ./素材 --out 成片.mp4
+
+大模型文案（可选）：把 DeepSeek API key 写进同目录 config.json
+  {"deepseek_api_key": "sk-..."} 或设环境变量 DEEPSEEK_API_KEY。
+  没配 key 时自动用行业模板，价格/地址只用商家填的真实信息，不编。
+"""
+import argparse
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+W, H = 720, 1280
+
+# ---------- 工具定位（Windows 便携包优先用包内 exe，Linux 用系统命令） ----------
+def _bin(name):
+    p = os.path.join(BASE, "bin", name + ".exe")
+    return p if os.path.exists(p) else name
+
+FFMPEG = _bin("ffmpeg")
+FFPROBE = _bin("ffprobe")
+PIPER_EXE = os.path.join(BASE, "bin", "piper", "piper.exe")
+FONTS_DIR = os.path.join(BASE, "fonts")
+FONT_FILE = os.path.join(FONTS_DIR, "NotoSansCJK-Bold.ttc")
+if not os.path.exists(FONT_FILE):
+    FONT_FILE = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+    FONTS_DIR = os.path.dirname(FONT_FILE)
+
+
+def rel(path):
+    """转成相对 BASE 的正斜杠路径，避免 ffmpeg 滤镜里的盘符冒号/反斜杠问题。"""
+    return os.path.relpath(os.path.abspath(path), BASE).replace("\\", "/")
+
+
+def run(cmd, cwd=None):
+    print("+", " ".join(str(c) for c in cmd[:6]), "...", flush=True)
+    r = subprocess.run(cmd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", cwd=cwd or BASE)
+    if r.returncode != 0:
+        print((r.stderr or "")[-3000:], flush=True)
+        sys.exit(1)
+    return r
+
+
+# ---------- 行业模板 ----------
+# colors: 标题条底色 / 价格条底色 / 字幕颜色（ffmpeg 颜色名或 0xRRGGBB）
+INDUSTRIES = {
+    "餐饮": {
+        "tagline": "探店美食",
+        "colors": {"title": "0xD9381E", "price": "0xFF8A3C", "sub": "&HFFFFFF"},
+        "points": "菜品都是现点现做，端上桌还冒着热气，分量给得实在，"
+                  "店里收拾得干干净净，服务员手脚也麻利。",
+        "cta": "附近上班上学的，中午过来吃一顿正合适。想吃口热乎的，赶紧码住！",
+        "titles": ["{shop}，我替你们先探过了", "这家{shop}，吃过一次就惦记",
+                   "{shop}探店实拍，不吹不黑"],
+    },
+    "理发": {
+        "tagline": "探店理发",
+        "colors": {"title": "0x1F3A5F", "price": "0x2E86AB", "sub": "&HFFFFFF"},
+        "points": "店里收拾得干干净净，师傅下手稳当，不推销、不办卡，剪完还给修鬓角。",
+        "cta": "附近上班上学的，午休过来一趟就搞定，不用排队等半天。"
+               "想换个利落发型的，赶紧码住，别等头发长得没型了才想起来！",
+        "titles": ["{shop}，剪完直接换了个人", "这家{shop}，不推销不办卡",
+                   "{shop}探店实拍，手艺在线"],
+    },
+    "服装": {
+        "tagline": "探店服装",
+        "colors": {"title": "0x7A1E5F", "price": "0xC93C8A", "sub": "&HFFFFFF"},
+        "points": "款式都是店主亲自挑的，上身效果实拍不修图，面料摸着舒服，"
+                  "尺码齐全，店里还能随便试穿。",
+        "cta": "想给自己添件新衣服的，路过进来试试，上身好看再买，不买也没人催你！",
+        "titles": ["{shop}上新了，实拍上身图", "这家{shop}，试穿随便试",
+                   "{shop}探店，款式都挺能打"],
+    },
+    "建材": {
+        "tagline": "探店建材",
+        "colors": {"title": "0x3D3D3D", "price": "0xE8A33D", "sub": "&HFFFFFF"},
+        "points": "品类齐全，瓷砖地板卫浴都有现货，价格标得明明白白，"
+                  "老板懂行，选材搭配都会给你实在建议。",
+        "cta": "家里正装修的，过来一趟把材料一次看齐，省得满城跑。赶紧码住！",
+        "titles": ["{shop}，装修材料一次看齐", "这家{shop}，价格标得明明白白",
+                   "{shop}探店实拍，装修的来看看"],
+    },
+    "汽修": {
+        "tagline": "探店汽修",
+        "colors": {"title": "0x144D2E", "price": "0x3FA34D", "sub": "&HFFFFFF"},
+        "points": "师傅经验老道，小毛病当场就能看，维修保养都先报价再动手，"
+                  "旧件换下来会给你看，不花冤枉钱。",
+        "cta": "车该保养的、开着有异响的，开过来让师傅瞅一眼，心里踏实。赶紧码住！",
+        "titles": ["{shop}，先报价再动手", "这家{shop}，修车不花冤枉钱",
+                   "{shop}探店实拍，师傅手艺稳"],
+    },
+}
+DEFAULT_INDUSTRY = "餐饮"
+
+VOICES = {
+    "huayan": "女声·华燕",
+    "xiao_ya": "女声·小雅",
+    "chaowen": "男声·超文",
+}
+
+BGM_STYLES = {
+    "light": "轻快",
+    "calm": "舒缓",
+    "lively": "动感",
+}
+
+
+def load_config():
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    key = os.environ.get("DEEPSEEK_API_KEY") or cfg.get("deepseek_api_key") or ""
+    return key.strip()
+
+
+def template_script(shop, need, industry, price, address):
+    ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
+    parts = [f"家人们，这家{shop}，我替你们先探过了。"]
+    if need:
+        parts.append(need.rstrip("。") + "。")
+    parts.append(ind["points"])
+    if price:
+        parts.append(f"价格给大家说清楚：{price}，明码标价，不玩虚的。")
+    if address:
+        parts.append(f"位置就在{address}，导航搜店名直接到。")
+    parts.append(ind["cta"])
+    return "".join(parts)
+
+
+def template_titles(shop, industry):
+    ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
+    return [t.format(shop=shop) for t in ind["titles"]]
+
+
+def llm_script_and_titles(key, shop, need, industry, price, address):
+    """调 DeepSeek（OpenAI 兼容接口）生成文案+标题，失败返回 None 走模板。"""
+    facts = [f"店名：{shop}", f"行业：{industry}", f"商家需求：{need}"]
+    if price:
+        facts.append(f"价格/优惠：{price}")
+    if address:
+        facts.append(f"地址：{address}")
+    prompt = (
+        "你是一个本地探店短视频口播文案写手。根据下面商家提供的真实信息，"
+        "写一段约250字的口播文案，结构：钩子→卖点→价格→行动号召。"
+        "硬性要求：只能使用下面给出的信息，禁止编造价格、优惠、地址、"
+        "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。\n\n"
+        + "\n".join(facts)
+        + "\n\n另外给出3个发布标题，每个不超过20字。"
+          "只输出 JSON：{\"script\": \"...\", \"titles\": [\"...\", \"...\", \"...\"]}"
+    )
+    body = json.dumps({
+        "model": "deepseek-chat",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.7,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.deepseek.com/chat/completions", data=body,
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    text = data["choices"][0]["message"]["content"]
+    m = re.search(r"\{.*\}", text, re.S)
+    obj = json.loads(m.group(0))
+    script = obj["script"].strip()
+    titles = [t.strip() for t in obj.get("titles", []) if t.strip()][:3]
+    if not script:
+        raise ValueError("LLM 返回空文案")
+    return script, titles
+
+
+def write_script_and_titles(shop, need, industry, price, address):
+    key = load_config()
+    if key:
+        try:
+            script, titles = llm_script_and_titles(
+                key, shop, need, industry, price, address)
+            print("文案来源：大模型（DeepSeek）", flush=True)
+            if len(titles) < 3:
+                titles = (titles + template_titles(shop, industry))[:3]
+            return script, titles
+        except Exception as e:
+            print(f"大模型文案失败（{e}），回退行业模板", flush=True)
+    else:
+        print("文案来源：行业模板（未配 DeepSeek key）", flush=True)
+    return (template_script(shop, need, industry, price, address),
+            template_titles(shop, industry))
+
+
+# ---------- 配音 ----------
+def piper_cmd():
+    """优先用 Python 模块版 piper（支持全部音色），其次包内 piper.exe。"""
+    for mod in ("piper_tts", "piper"):
+        if importlib.util.find_spec(mod):
+            return [sys.executable, "-m", mod]
+    if os.path.exists(PIPER_EXE):
+        return [PIPER_EXE]
+    return [sys.executable, "-m", "piper"]
+
+
+def tts(text, voice, speed, workdir):
+    wav = os.path.join(workdir, "voice.wav")
+    srt = os.path.join(workdir, "voice.srt")
+    model = os.path.join(BASE, "models", f"zh_CN-{voice}-medium.onnx")
+    if not os.path.exists(model):
+        model = os.path.join(BASE, "models", "zh_CN-huayan-medium.onnx")
+    length_scale = 1.0 / max(float(speed), 0.1)
+    cmd = piper_cmd() + ["-m", rel(model), "-f", rel(wav),
+                         "--length-scale", f"{length_scale:.3f}"]
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    hf_home = os.path.join(BASE, ".hf-cache")
+    if os.path.isdir(hf_home):
+        env["HF_HOME"] = hf_home
+    p = subprocess.run(cmd, input=text.encode("utf-8"),
+                       capture_output=True, cwd=BASE, env=env)
+    if p.returncode != 0:
+        print(p.stderr.decode("utf-8", "replace")[-2000:], flush=True)
+        sys.exit(1)
+    r = subprocess.run(
+        [FFPROBE, "-v", "quiet", "-print_format", "json",
+         "-show_format", wav], capture_output=True, text=True,
+        encoding="utf-8", errors="replace")
+    dur = float(json.loads(r.stdout)["format"]["duration"])
+    sents = [s.strip() for s in re.split(r"(?<=[。！？])", text) if s.strip()]
+    total = sum(len(s) for s in sents) or 1
+    t, lines = 0.0, []
+    for i, s in enumerate(sents, 1):
+        seg = dur * len(s) / total
+        lines.append(f"{i}\n{fmt_ts(t)} --> {fmt_ts(t + seg)}\n{s}\n")
+        t += seg
+    with open(srt, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return wav, srt, dur
+
+
+def fmt_ts(sec):
+    ms = int(round(sec * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+# ---------- BGM ----------
+def pick_bgm(style, dur, workdir):
+    bgm_dir = os.path.join(BASE, "bgm")
+    cands = []
+    if os.path.isdir(bgm_dir):
+        cands = sorted(f for f in os.listdir(bgm_dir)
+                       if f.startswith(style + "_")
+                       and f.lower().endswith((".mp3", ".wav", ".m4a")))
+    if cands:
+        src = os.path.join(bgm_dir, cands[0])
+        out = os.path.join(workdir, "bgm.wav")
+        run([FFMPEG, "-y", "-stream_loop", "-1", "-i", rel(src),
+             "-t", f"{dur:.2f}",
+             "-af", f"afade=t=out:st={max(dur-1.5,0):.2f}:d=1.5,volume=0.5",
+             "-ar", "44100", rel(out)])
+        return out
+    return synth_bgm(style, dur, workdir)
+
+
+def synth_bgm(style, dur, workdir):
+    """无曲库时的合成垫音兜底，按风格换和弦走向/节奏。"""
+    progressions = {
+        "light": [(261.63, 329.63, 392.00), (196.00, 246.94, 392.00),
+                  (220.00, 261.63, 329.63), (174.61, 220.00, 349.23)],
+        "calm": [(220.00, 261.63, 329.63), (174.61, 220.00, 349.23),
+                 (196.00, 246.94, 392.00), (164.81, 220.00, 329.63)],
+        "lively": [(293.66, 369.99, 440.00), (246.94, 293.66, 440.00),
+                   (220.00, 277.18, 440.00), (196.00, 246.94, 392.00)],
+    }
+    chords = progressions.get(style, progressions["light"])
+    bgm = os.path.join(workdir, "bgm.wav")
+    inputs, parts = [], []
+    for i, ch in enumerate(chords):
+        for f in ch:
+            inputs += ["-f", "lavfi", "-t", "2", "-i",
+                       f"sine=frequency={f}:sample_rate=44100"]
+    for c in range(len(chords)):
+        idx = "".join(f"[{c*3+j}:a]" for j in range(3))
+        parts.append(f"{idx}amix=inputs=3:duration=first:normalize=0[ch{c}]")
+    chain = ";".join(parts) + ";" + "".join(
+        f"[ch{c}]" for c in range(len(chords))) + \
+        f"concat=n={len(chords)}:v=0:a=1,aloop=loop=-1:size=352800," \
+        f"atrim=0:{dur},afade=t=out:st={max(dur-1.5,0)}:d=1.5,volume=0.5[bgm]"
+    run([FFMPEG, "-y", *inputs, "-filter_complex", chain,
+         "-map", "[bgm]", rel(bgm)])
+    return bgm
+
+
+# ---------- 合成 ----------
+VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+
+def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name):
+    tf = os.path.join(workdir, name)
+    with open(tf, "w", encoding="utf-8") as f:
+        f.write(text_file)
+    return (f"drawtext=fontfile='{rel(FONT_FILE)}':textfile='{rel(tf)}':"
+            f"fontsize={fontsize}:fontcolor={color}:"
+            f"box=1:boxcolor={box_color}@0.85:boxborderw=12:"
+            f"x=(w-text_w)/2:y={y}")
+
+
+def assemble(media, voice_wav, srt, bgm, dur, out, workdir,
+             shop, price, industry):
+    ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
+    colors = ind["colors"]
+    per = dur / len(media)
+    frames = max(int(round(per * 30)), 1)
+    inputs, filters = [], []
+    for i, path in enumerate(media):
+        ext = os.path.splitext(path)[1].lower()
+        if ext in VIDEO_EXTS:
+            inputs += ["-stream_loop", "-1", "-i", rel(path)]
+            filters.append(
+                f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H},fps=30,trim=duration={per:.3f},"
+                f"setpts=PTS-STARTPTS,setsar=1[v{i}]")
+        else:
+            inputs += ["-i", rel(path)]
+            filters.append(
+                f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H},zoompan=z='min(1+0.0012*on,1.12)':d={frames}:"
+                f"s={W}x{H}:fps=30,setsar=1[v{i}]")
+    n = len(media)
+    vchain = ";".join(filters) + ";" + "".join(
+        f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc];"
+    # 标题条（顶部）：店名 · 行业标签
+    title_text = f"{shop} · {ind['tagline']}"
+    vchain += f"[vc]{drawtext_filter(title_text, 36, 34, 'white', colors['title'], workdir, 'title.txt')}[vt];"
+    cur = "vt"
+    if price:
+        vchain += (f"[{cur}]{drawtext_filter(price, 'h-300', 36, 'white', colors['price'], workdir, 'price.txt')}[vp];")
+        cur = "vp"
+    vchain += (
+        f"[{cur}]subtitles='{rel(srt)}':fontsdir={rel(FONTS_DIR)}:"
+        f"force_style='FontName=Noto Sans CJK SC,FontSize=15,Bold=1,"
+        f"PrimaryColour={colors['sub']},OutlineColour=&H80000000,Outline=2,"
+        f"MarginV=90,Alignment=2'[vout]")
+    tmp = os.path.join(workdir, "tmp_video.mp4")
+    run([FFMPEG, "-y", *inputs, "-filter_complex", vchain,
+         "-map", "[vout]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         "-r", "30", rel(tmp)])
+    run([FFMPEG, "-y", "-i", rel(tmp), "-i", rel(voice_wav), "-i", rel(bgm),
+         "-filter_complex",
+         "[1:a]volume=1.0[vo];[2:a]volume=0.18[bg];"
+         "[vo][bg]amix=inputs=2:duration=first:normalize=0[aout]",
+         "-map", "0:v", "-map", "[aout]", "-c:v", "copy",
+         "-c:a", "aac", "-shortest", rel(out)])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shop", required=True)
+    ap.add_argument("--need", required=True)
+    ap.add_argument("--industry", default=DEFAULT_INDUSTRY)
+    ap.add_argument("--price", default="")
+    ap.add_argument("--address", default="")
+    ap.add_argument("--voice", default="huayan")
+    ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--bgm", default="light")
+    ap.add_argument("--images", required=True)
+    ap.add_argument("--out", default="成片.mp4")
+    ap.add_argument("--workdir", default=".work")
+    a = ap.parse_args()
+
+    os.makedirs(a.workdir, exist_ok=True)
+    media = sorted(os.path.join(a.images, f) for f in os.listdir(a.images)
+                   if f.lower().endswith(IMAGE_EXTS + VIDEO_EXTS))
+    if not media:
+        sys.exit("素材文件夹里没有图片或视频")
+
+    script, titles = write_script_and_titles(
+        a.shop, a.need, a.industry, a.price, a.address)
+    print("口播文案：", script, flush=True)
+    with open(os.path.join(a.workdir, "titles.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"titles": titles}, f, ensure_ascii=False)
+    print("发布标题：", " | ".join(titles), flush=True)
+
+    wav, srt, dur = tts(script, a.voice, a.speed, a.workdir)
+    print(f"配音完成，时长 {dur:.1f}s", flush=True)
+    bgm = pick_bgm(a.bgm, dur, a.workdir)
+    assemble(media, wav, srt, bgm, dur, a.out, a.workdir,
+             a.shop, a.price, a.industry)
+    print("成片：", a.out, flush=True)
+
+
+if __name__ == "__main__":
+    main()
