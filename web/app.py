@@ -121,6 +121,7 @@ def list_history():
                     "industry": meta.get("industry", ""),
                     "created": meta.get("created", 0),
                     "titles": meta.get("titles", []),
+                    "sub_style": meta.get("sub_style", {}),
                 })
     items.sort(key=lambda x: x["created"], reverse=True)
     return items[:30]
@@ -331,6 +332,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--speed", str(params["speed"]), "--bgm", params["bgm"],
            "--duration", str(params.get("duration", 30)),
            "--word-subs", params.get("word_subs", "auto"),
+           "--sub-style", params.get("sub_style", "auto"),
            "--images", img_dir, "--out", out_path, "--workdir", workdir]
     log_path = os.path.join(os.path.dirname(out_path), "run.log")
     tail = []
@@ -399,9 +401,18 @@ def run_job(jid, params, img_dir, out_path, workdir):
                     actual_dur = round(float((r.stdout or "0").strip() or 0), 1)
             except Exception:  # noqa
                 actual_dur = None
+            # 实际用的字幕样式（auto 随机选的也写清楚，记入结果/历史）。
+            sub_style = {}
+            tp3 = os.path.join(workdir, "sub_style.json")
+            if os.path.exists(tp3):
+                try:
+                    with open(tp3, encoding="utf-8") as f:
+                        sub_style = json.load(f)
+                except Exception:
+                    sub_style = {}
             set_job(jid, status="done", progress=100, message="生成完成",
                     titles=titles, tts=tts_info, tts_warn=tts_warn,
-                    actual_duration=actual_dur)
+                    actual_duration=actual_dur, sub_style=sub_style)
         else:
             set_job(jid, status="error", progress=0,
                     message="生成失败，请重试",
@@ -677,7 +688,11 @@ class Handler(BaseHTTPRequestHandler):
             "voice": f("voice", "huayan"),
             "bgm": f("bgm", "light"),
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
+            "sub_style": f("sub_style", "auto"),
         }
+        if params["sub_style"] not in ("auto", "classic", "big",
+                                       "quote", "boxed"):
+            params["sub_style"] = "auto"
         if sub and sub not in params["need"]:
             params["need"] = f"主营{sub}。" + params["need"]
         try:

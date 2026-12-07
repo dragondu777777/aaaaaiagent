@@ -508,7 +508,16 @@
         <button type="button" data-v="45">45秒</button>
         <button type="button" data-v="60">60秒</button>
       </div>
-      <div style="font-size:12px;color:var(--faint);margin-top:6px">按正常语速估算；调慢语速会更长。文案用大模型写时按这个时长控制字数。</div></div>    </div>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">按正常语速估算；调慢语速会更长。文案用大模型写时按这个时长控制字数。</div></div>
+      <div class="mt"><div class="lbl">字幕样式</div>
+      <select id="subStyle">
+        <option value="auto">随机（每次换一种）</option>
+        <option value="classic">经典 · 底部白字</option>
+        <option value="big">大字 · 黄色加粗</option>
+        <option value="quote">金句 · 中屏大字</option>
+        <option value="boxed">黑底 · 白字黑底条</option>
+      </select>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">选随机时，每条成片轮换一种样式，结果页会写明这次用的是哪种。</div></div>    </div>
 
     <button class="go" id="go">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.9L12 16.5l-1.9-5.6L4.5 9l5.6-1.4L12 2Zm7 11 .9 2.6L22.5 17l-2.6.9L19 20.5l-.9-2.6L15.5 17l2.6-1.4L19 13ZM5 15l.7 2L7.7 17.7 5.7 18.4 5 20.4l-.7-2-2-.7 2-.7L5 15Z"/></svg>
@@ -658,6 +667,7 @@ let industry = "餐饮";  /* 仅用于模板卡高亮；生成用的行业以默
 let voice = "huayan";
 let speed = "1.0";
 let duration = 30;
+let subStyle = "auto";
 let bgm = "light";
 let previewAudio = null;
 let previewBtn = null;
@@ -1010,6 +1020,8 @@ async function init() {
     };
   });
 
+  $("subStyle").onchange = e => { subStyle = e.target.value || "auto"; };
+
   await fetchProfiles();
   renderDots();
   renderArchive();
@@ -1136,7 +1148,7 @@ async function loadHistory() {
       return `<div class="hist-item">
         <div class="thumb2"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg></div>
         <div class="meta"><div class="nm">${esc(it.shop || "宣传片")}</div>
-        <div class="sub">${it.industry ? `<span class="tag">${esc(it.industry)}</span>` : ""}<span>${when}</span></div></div>
+        <div class="sub">${it.industry ? `<span class="tag">${esc(it.industry)}</span>` : ""}${it.sub_style && it.sub_style.label ? `<span class="tag">字幕${esc(it.sub_style.label)}</span>` : ""}<span>${when}</span></div></div>
         <div class="acts">
           <a href="/video/${esc(it.id)}" target="_blank" aria-label="播放"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg></a>
           <a href="/download/${esc(it.id)}" aria-label="下载"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg></a>
@@ -1199,6 +1211,7 @@ $("go").onclick = async () => {
   fd.append("speed", speed);
   fd.append("bgm", bgm);
   fd.append("word_subs", $("wordSubs").checked ? "on" : "off");
+  fd.append("sub_style", subStyle);
   fd.append("duration", String(duration));
   picked.forEach(f => fd.append("media", f));
   let id;
@@ -1238,10 +1251,12 @@ $("go").onclick = async () => {
           } else {
             $("ttsWarn").classList.add("hidden");
           }
-          /* 实际成片时长（ffprobe 探出片），括号里是当时选的目标时长 */
-          $("durLine").textContent = j.actual_duration
+          /* 实际成片时长（ffprobe 探出片），括号里是当时选的目标时长；附上本次字幕样式 */
+          $("durLine").textContent = (j.actual_duration
             ? `成片 ${j.actual_duration} 秒（目标 ${j.duration || 30} 秒）`
-            : `目标时长 ${j.duration || 30} 秒`;
+            : `目标时长 ${j.duration || 30} 秒`)
+            + (j.sub_style && j.sub_style.label
+              ? ` · 字幕：${j.sub_style.label}` : "");
           $("player").src = "/video/" + id;
           $("dl").href = "/download/" + id;
           $("titles").innerHTML = (j.titles || []).map(t =>

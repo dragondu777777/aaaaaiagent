@@ -601,6 +601,241 @@ def sentence_srt_from_words(words, dur, workdir):
     return srt
 
 
+# ---------- 字幕样式（4 种，不花哨，只换观感） ----------
+# ASS 颜色是 &HAABBGGRR：黄色 &H00FFFF，白色 &HFFFFFF。
+SUB_STYLES = {
+    "classic": {"label": "经典", "fontsize": 15, "margin_v": 90,
+                "alignment": 2, "border_style": 1, "outline": 2,
+                "primary": "&H00FFFF", "secondary": "&HFFFFFF",
+                "back": "&H00000000"},
+    "big": {"label": "大字", "fontsize": 26, "margin_v": 170,
+            "alignment": 2, "border_style": 1, "outline": 2,
+            "primary": "&H00FFFF", "secondary": "&HFFFFFF",
+            "back": "&H00000000"},
+    "quote": {"label": "金句", "fontsize": 14, "margin_v": 90,
+              "alignment": 2, "border_style": 1, "outline": 2,
+              "primary": "&H00FFFF", "secondary": "&HFFFFFF",
+              "back": "&H00000000", "quote_fontsize": 30},
+    "boxed": {"label": "黑底", "fontsize": 15, "margin_v": 90,
+              "alignment": 2, "border_style": 3, "outline": 1,
+              "primary": "&H00FFFF", "secondary": "&HFFFFFF",
+              "back": "&H80000000"},
+}
+
+
+def resolve_sub_style(choice):
+    """auto：每次生成随机选一种；指定样式直接用；非法值也随机。"""
+    import random
+    if choice in SUB_STYLES:
+        return choice
+    return random.choice(list(SUB_STYLES))
+
+
+def _parse_ass_time(s):
+    m = re.match(r"(\d+):(\d\d):(\d\d)\.(\d\d)", s.strip())
+    if not m:
+        return 0.0
+    h, mi, se, cs = (int(x) for x in m.groups())
+    return h * 3600 + mi * 60 + se + cs / 100.0
+
+
+def _parse_sub_events(sub):
+    """解析字幕文件，返回 [(start, end, raw_text, plain_text)]。
+    .ass 保留逐词 karaoke 标签（raw），.srt 的 raw 就是纯文本。"""
+    events = []
+    try:
+        with open(sub, encoding="utf-8") as f:
+            content = f.read()
+    except OSError:
+        return events
+    if sub.lower().endswith(".ass"):
+        for line in content.splitlines():
+            if not line.startswith("Dialogue:"):
+                continue
+            parts = line.split(",", 9)
+            if len(parts) < 10:
+                continue
+            start = _parse_ass_time(parts[1])
+            end = _parse_ass_time(parts[2])
+            raw = parts[9]
+            plain = re.sub(r"\{[^}]*\}", "", raw)
+            events.append((start, end, raw, plain))
+    else:
+        def _ts(s):
+            h, mi, rest = s.split(":")
+            se, ms = rest.split(",")
+            return int(h) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000
+        for block in re.split(r"\n\s*\n", content.strip()):
+            ls = [x for x in block.splitlines() if x.strip()]
+            if len(ls) < 3:
+                continue
+            m = re.match(r"(\d\d:\d\d:\d\d,\d+)\s*-->\s*"
+                         r"(\d\d:\d\d:\d\d,\d+)", ls[1])
+            if not m:
+                continue
+            text = "".join(ls[2:])
+            events.append((_ts(m.group(1)), _ts(m.group(2)), text, text))
+    return events
+
+
+def sub_line_times(sub):
+    """字幕每行的起止时间 [(start, end, plain_text)]，供自动剪辑对齐句子。"""
+    return [(s, e, t) for (s, e, _r, t) in _parse_sub_events(sub)]
+
+
+_QUOTE_KEYS = ("元", "免费", "送", "新店", "开业", "好吃", "便宜", "手艺",
+               "老师傅", "舒服", "值得", "试试", "不排队", "明码", "干净")
+
+
+def pick_quote(text):
+    """从一句文案里规则提取金句短语（不编新词）：
+    优先含价格/卖点关键词、长度 4–12 字的分句；没有就取第一分句截到 10 字。"""
+    clauses = [c.strip() for c in re.split(r"[，。、；！？]", text)
+               if c.strip()]
+    if not clauses:
+        return text[:10]
+    for c in clauses:
+        if 4 <= len(c) <= 12 and any(k in c for k in _QUOTE_KEYS):
+            return c
+    for c in clauses:
+        if 4 <= len(c) <= 12:
+            return c
+    return clauses[0][:10]
+
+
+def restyle_sub(sub, style, workdir):
+    """非经典样式时，把字幕重写成带该样式的 .ass（逐词高亮保留）；
+    经典样式直接返回原文件，行为和以前完全一致。"""
+    if style == "classic":
+        return sub
+    st = SUB_STYLES[style]
+    events = _parse_sub_events(sub)
+    if not events:
+        return sub
+    header = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n"
+        "ScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+        "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        f"Style: Default,Noto Sans CJK SC,{st['fontsize']},"
+        f"{st['primary']},{st['secondary']},&H80000000,{st['back']},"
+        f"1,0,0,0,100,100,0,0,{st['border_style']},{st['outline']},0,"
+        f"{st['alignment']},10,10,{st['margin_v']},1\n"
+    )
+    if style == "quote":
+        header += (
+            f"Style: Quote,Noto Sans CJK SC,{st['quote_fontsize']},"
+            "&H00FFFF,&H00FFFF,&H80000000,&H00000000,"
+            "1,0,0,0,100,100,0,0,1,2,0,5,10,10,0,1\n"
+        )
+    header += (
+        "\n[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+        "Effect, Text\n"
+    )
+    body = []
+    for start, end, raw, plain in events:
+        if end <= start:
+            continue
+        body.append(
+            f"Dialogue: 0,{fmt_ass_ts(start)},{fmt_ass_ts(end)},Default,,"
+            f"0,0,0,,{raw}")
+        if style == "quote":
+            q = pick_quote(plain)
+            if q:
+                body.append(
+                    f"Dialogue: 0,{fmt_ass_ts(start)},{fmt_ass_ts(end)},"
+                    f"Quote,,0,0,0,,{_ass_escape(q)}")
+    out = os.path.join(workdir, f"voice_{style}.ass")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(header + "\n".join(body) + "\n")
+    return out
+
+
+# ---------- 视频自动剪辑 ----------
+SCENE_THRESHOLD = 0.2    # 场景检测阈值（ffmpeg select 滤镜；实测同类画面硬切
+                          # 分数约 0.2–0.3，0.4 会漏切。阈值只影响“贴合”候选
+                          # 点，切点本身由句子边界决定，偏低无害）
+MIN_SHOT = 0.8          # 单个镜头不短于 0.8 秒
+XFADE_DUR = 0.3         # 镜头间淡入淡出时长（不改变总时长）
+
+
+def detect_scenes(path):
+    """ffmpeg 场景检测：返回源视频内的镜头切换点（秒，相对视频开头）。"""
+    cmd = [FFMPEG, "-i", rel(path), "-vf",
+           f"select='gt(scene,{SCENE_THRESHOLD})',showinfo",
+           "-f", "null", "-"]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=BASE,
+                       encoding="utf-8", errors="replace")
+    cuts = []
+    for line in (r.stderr or "").splitlines():
+        if "showinfo" not in line:
+            continue
+        m = re.search(r"pts_time:([0-9.]+)", line)
+        if m:
+            t = float(m.group(1))
+            if t > 0.5:
+                cuts.append(round(t, 3))
+    return sorted(set(cuts))
+
+
+def plan_video_shots(src_dur, slot_dur, scene_cuts, sent_bounds):
+    """给一段视频素材规划镜头切点（相对格子内的时间，不含 0 和格子末尾）。
+    sent_bounds：落在本格子内的句子边界（相对格子，秒）。
+    做法：句子边界就近贴到场景切换点（±1.0s 内），贴不到用句子边界；
+    切点不够按句子数均分补齐；过短的镜头合并掉（不短于 0.8 秒）。"""
+    cuts = []
+    for b in sorted(sent_bounds):
+        if b <= MIN_SHOT or b >= slot_dur - MIN_SHOT:
+            continue
+        near = [c for c in scene_cuts if abs(c - b) <= 1.0]
+        cuts.append(min(near, key=lambda c: abs(c - b)) if near else b)
+    cuts = sorted(set(round(c, 3) for c in cuts))
+    # 去掉会产生过短镜头的切点
+    kept = []
+    for c in cuts:
+        prev = kept[-1] if kept else 0.0
+        if c - prev >= MIN_SHOT and slot_dur - c >= MIN_SHOT:
+            kept.append(c)
+    cuts = kept
+    # 目标镜头数 = 本格子内的句子数；不够就从最长一段中间均分补齐
+    n_target = max(1, len([b for b in sent_bounds
+                           if 0 < b < slot_dur]) + 1)
+    while len(cuts) + 1 < n_target:
+        pts = [0.0] + cuts + [slot_dur]
+        gaps = [(pts[k + 1] - pts[k], k) for k in range(len(pts) - 1)]
+        longest, k = max(gaps)
+        if longest < 2 * MIN_SHOT:
+            break
+        mid = round((pts[k] + pts[k + 1]) / 2, 3)
+        cuts = sorted(cuts + [mid])
+    return cuts
+
+
+def _video_shot_filter(idx, src_start, enc_dur, direction):
+    """一个视频镜头的滤镜：截取源片段 + 缓慢推镜（方向轮换）。
+    先放大到 864x1536，再用 crop 窗口缓慢移动/缩放实现运镜。"""
+    frames = max(int(round(enc_dur * 30)), 1)
+    n = f"n/{frames}"
+    if direction == "in":      # 推近：窗口从 792x1408 缩到 720x1280
+        crop = (f"w='792-72*{n}':h='1408-128*{n}':"
+                "x='(in_w-out_w)/2':y='(in_h-out_h)/2'")
+    elif direction == "out":   # 拉远：窗口从 720x1280 放到 792x1408
+        crop = (f"w='720+72*{n}':h='1280+128*{n}':"
+                "x='(in_w-out_w)/2':y='(in_h-out_h)/2'")
+    elif direction == "left":  # 左移
+        crop = (f"w=792:h=1408:x='72-72*{n}':y='(in_h-out_h)/2'")
+    else:                      # 右移
+        crop = (f"w=792:h=1408:x='72*{n}':y='(in_h-out_h)/2'")
+    return (f"[{idx}:v]trim=start={src_start:.3f}:"
+            f"end={src_start + enc_dur:.3f},setpts=PTS-STARTPTS,"
+            f"scale=864:1536:force_original_aspect_ratio=increase,"
+            f"crop={crop},scale={W}:{H},fps=30,setsar=1")
+
+
 def piper_tts(text, voice, speed, workdir):
     """Piper 离线配音。候选后端按顺序试，全部失败才报错（不静默出无声视频）。
     返回 (wav, 时长)。"""
@@ -747,48 +982,105 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name):
 
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
-             shop, price, industry):
+             shop, price, industry, sentences=None, sub_style="classic"):
+    """合成画面。
+    视频素材自动剪辑：按配音句子切镜头、场景切换点就近贴合、每镜头缓慢
+    推镜、镜头间 0.3s 淡入淡出；照片保持原有 zoompan 推镜。
+    字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
+    sub = restyle_sub(sub, sub_style, workdir)
     per = dur / len(media)
-    frames = max(int(round(per * 30)), 1)
-    inputs, filters = [], []
+    sentences = sentences or []
+    # ---- 规划镜头：每段素材 -> 若干 (kind, media_idx, display, src_start, dir)
+    segments = []
+    dirs = ["in", "out", "left", "right"]
+    di = 0
     for i, path in enumerate(media):
+        slot_start = i * per
+        ext = os.path.splitext(path)[1].lower()
+        if ext in VIDEO_EXTS:
+            src_dur = probe_duration(path) or per
+            cuts_src = detect_scenes(path)
+            # 源视频循环播放时，切换点在每个循环里重复出现
+            if src_dur > 0 and per > src_dur:
+                import math
+                extra = []
+                for k in range(1, math.ceil(per / src_dur)):
+                    extra += [c + k * src_dur for c in cuts_src]
+                cuts_src = sorted(cuts_src + extra)
+            bounds = sorted(s - slot_start for (s, _e) in sentences
+                            if slot_start < s < slot_start + per)
+            cuts = plan_video_shots(src_dur, per, cuts_src, bounds)
+            pts = [0.0] + cuts + [per]
+            t = 0.0
+            for k in range(len(pts) - 1):
+                d = pts[k + 1] - pts[k]
+                segments.append(("video", i, d, t, dirs[di % 4]))
+                di += 1
+                t += d
+        else:
+            segments.append(("photo", i, per, 0.0, dirs[di % 4]))
+            di += 1
+    print(f"自动剪辑：{len(media)} 段素材 -> {len(segments)} 个镜头 "
+          f"（视频 {sum(1 for s in segments if s[0] == 'video')} 个，"
+          f"照片 {sum(1 for s in segments if s[0] == 'photo')} 个）",
+          flush=True)
+    # ---- 渲染每段（非最后一段多编 0.3s，供淡入淡出重叠用，总时长不变）
+    m = len(segments)
+    inputs = []
+    for path in media:
         ext = os.path.splitext(path)[1].lower()
         if ext in VIDEO_EXTS:
             inputs += ["-stream_loop", "-1", "-i", rel(path)]
-            filters.append(
-                f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
-                f"crop={W}:{H},fps=30,trim=duration={per:.3f},"
-                f"setpts=PTS-STARTPTS,setsar=1[v{i}]")
         else:
             inputs += ["-i", rel(path)]
+    filters = []
+    for j, (kind, idx, disp, src_start, _d) in enumerate(segments):
+        enc = disp + (XFADE_DUR if j < m - 1 else 0.0)
+        if kind == "video":
             filters.append(
-                f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
+                _video_shot_filter(idx, src_start, enc, _d) + f"[v{j}]")
+        else:
+            frames = max(int(round(enc * 30)), 1)
+            filters.append(
+                f"[{idx}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
                 f"crop={W}:{H},zoompan=z='min(1+0.0012*on,1.12)':d={frames}:"
-                f"s={W}x{H}:fps=30,setsar=1[v{i}]")
-    n = len(media)
-    vchain = ";".join(filters) + ";" + "".join(
-        f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc];"
+                f"s={W}x{H}:fps=30,setsar=1[v{j}]")
+    # ---- 镜头间淡入淡出（xfade），过渡点 = 前面各段显示时长之和
+    parts = list(filters)
+    cur = "v0"
+    cum = segments[0][2]
+    for j in range(1, m):
+        nxt = f"x{j}"
+        parts.append(f"[{cur}][v{j}]xfade=transition=fade:"
+                     f"duration={XFADE_DUR:.2f}:offset={cum:.3f}[{nxt}]")
+        cur = nxt
+        cum += segments[j][2]
+    vchain = ";".join(parts) + f";[{cur}]"
     # 标题条（顶部）：店名 · 行业标签
     title_text = f"{shop} · {ind['tagline']}"
-    vchain += f"[vc]{drawtext_filter(title_text, 36, 34, 'white', colors['title'], workdir, 'title.txt')}[vt];"
+    vchain += f"{drawtext_filter(title_text, 36, 34, 'white', colors['title'], workdir, 'title.txt')}[vt];"
     cur = "vt"
     if price:
         vchain += (f"[{cur}]{drawtext_filter(price, 'h-300', 36, 'white', colors['price'], workdir, 'price.txt')}[vp];")
         cur = "vp"
-    # 逐词字幕（.ass karaoke）：已唱的词用黄色高亮（PrimaryColour），
-    # 未唱的词白色（SecondaryColour）；整句字幕（.srt）保持原有白色。
-    if sub.lower().endswith(".ass"):
-        prim, sec = "&H00FFFF", "&HFFFFFF"
+    # 字幕：经典样式沿用原来的 force_style（.ass 卡拉OK / .srt 白色）；
+    # 其余样式已在 .ass 文件里写好，只强制字体，避免覆盖字号/位置。
+    if sub_style == "classic":
+        if sub.lower().endswith(".ass"):
+            prim, sec = "&H00FFFF", "&HFFFFFF"
+        else:
+            prim, sec = colors["sub"], "&HFFFFFF"
+        force = (f"force_style='FontName=Noto Sans CJK SC,FontSize=15,Bold=1,"
+                 f"PrimaryColour={prim},SecondaryColour={sec},"
+                 f"OutlineColour=&H80000000,Outline=2,"
+                 f"MarginV=90,Alignment=2'")
     else:
-        prim, sec = colors["sub"], "&HFFFFFF"
+        force = "force_style='FontName=Noto Sans CJK SC'"
     vchain += (
         f"[{cur}]subtitles='{rel(sub)}':fontsdir={rel(FONTS_DIR)}:"
-        f"force_style='FontName=Noto Sans CJK SC,FontSize=15,Bold=1,"
-        f"PrimaryColour={prim},SecondaryColour={sec},"
-        f"OutlineColour=&H80000000,Outline=2,"
-        f"MarginV=90,Alignment=2'[vout]")
+        f"{force}[vout]")
     tmp = os.path.join(workdir, "tmp_video.mp4")
     run([FFMPEG, "-y", *inputs, "-filter_complex", vchain,
          "-map", "[vout]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
@@ -850,6 +1142,9 @@ def main():
     ap.add_argument("--word-subs", default="auto",
                     choices=["auto", "on", "off"],
                     help="auto: Edge 用逐词字幕，Piper 用整句字幕")
+    ap.add_argument("--sub-style", default="auto",
+                    choices=["auto", "classic", "big", "quote", "boxed"],
+                    help="字幕样式：auto 每次随机选一种（经典/大字/金句/黑底）")
     ap.add_argument("--preview-voice", default="",
                     help="只生成一段音色试听 mp3，不生成视频")
     ap.add_argument("--preview-out", default="preview.mp3")
@@ -896,9 +1191,21 @@ def main():
                          and a.voice in EDGE_VOICES),
         }, f, ensure_ascii=False)
     print(f"配音完成，时长 {dur:.1f}s（{tts_info['note']}）", flush=True)
+    # 字幕样式：auto 随机选一种，选中的写进 workdir 供网页端展示/记入历史。
+    used_style = resolve_sub_style(a.sub_style)
+    with open(os.path.join(a.workdir, "sub_style.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"requested": a.sub_style, "used": used_style,
+                   "label": SUB_STYLES[used_style]["label"]},
+                  f, ensure_ascii=False)
+    print(f"字幕样式：{SUB_STYLES[used_style]['label']}（{used_style}）",
+          flush=True)
+    # 句子边界（字幕行起止时间）：自动剪辑按句子切镜头。
+    sentences = [(s, e) for (s, e, _t) in sub_line_times(sub)]
     bgm = pick_bgm(a.bgm, dur, a.workdir)
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
-             a.shop, a.price, a.industry)
+             a.shop, a.price, a.industry,
+             sentences=sentences, sub_style=used_style)
     # 成片兜底检查：必须有音频轨，否则明确报错。
     r = subprocess.run(
         [FFPROBE, "-v", "error", "-select_streams", "a",
