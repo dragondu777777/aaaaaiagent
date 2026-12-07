@@ -35,14 +35,63 @@ MAX_BODY = 200 * 1024 * 1024
 INDUSTRIES = ["餐饮", "理发", "服装", "建材", "汽修"]
 VOICES = {"huayan": "女声·华燕", "xiao_ya": "女声·小雅", "chaowen": "男声·超文"}
 EDGE_VOICES = {}
+COSY_VOICES = {}
+COSY_VOICE_STYLES = {}
 try:
     sys.path.insert(0, ROOT)
     from make_promo import EDGE_VOICES as _EV, EDGE_VOICE_STYLES as _EVS
+    from make_promo import COSY_VOICES as _CV, COSY_VOICE_STYLES as _CVS
+    from make_promo import load_cloned_voices, save_cloned_voices
+    from make_promo import load_dashscope, cosyvoice_clone_voice
+    from make_promo import cosyvoice_delete_voice
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
+    COSY_VOICES = dict(_CV)
+    COSY_VOICE_STYLES = dict(_CVS)
 except Exception:  # noqa
     EDGE_VOICE_STYLES = {}
+
+    def load_cloned_voices():  # noqa
+        return {"default_voice": None, "cloned": []}
+
+    def save_cloned_voices(data):  # noqa
+        return data
+
+    def load_dashscope():  # noqa
+        return "", ""
+
+    def cosyvoice_clone_voice(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法克隆音色")
+
+    def cosyvoice_delete_voice(*a, **k):  # noqa
+        return False
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
+
+
+def all_voice_ids():
+    """全部可用音色 ID：离线 + Edge + CosyVoice 系统 + 已克隆。
+    克隆音色存在 web/voices.json，运行时读，每次都重新取（克隆/删除后即生效）。"""
+    ids = set(ALL_VOICES) | set(COSY_VOICES)
+    try:
+        ids |= {c["id"] for c in load_cloned_voices().get("cloned", [])}
+    except Exception:
+        pass
+    return ids
+
+
+def voice_label(vid):
+    """音色 ID → 显示名（生成/试听报错时用）。"""
+    if vid in ALL_VOICES:
+        return ALL_VOICES[vid]
+    if vid in COSY_VOICES:
+        return COSY_VOICES[vid]
+    try:
+        for c in load_cloned_voices().get("cloned", []):
+            if c.get("id") == vid:
+                return c.get("name") or vid
+    except Exception:
+        pass
+    return vid
 BGM_STYLES = {"light": "轻快", "calm": "舒缓", "lively": "动感"}
 MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp",
               ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
@@ -122,6 +171,7 @@ def list_history():
                     "created": meta.get("created", 0),
                     "titles": meta.get("titles", []),
                     "sub_style": meta.get("sub_style", {}),
+                    "match_info": meta.get("match_info", {}),
                 })
     items.sort(key=lambda x: x["created"], reverse=True)
     return items[:30]
@@ -412,10 +462,19 @@ def run_job(jid, params, img_dir, out_path, workdir):
                     sub_style = {}
             # 时长贴合不上的说明（扩写+调语速都兜不住时管线会写明原因）。
             dur_note = tts_info.get("duration_note", "")
+            # 画面匹配情况（识图匹配 / 顺序播放），结果页与历史都明示。
+            match_info = {}
+            tp4 = os.path.join(workdir, "match_info.json")
+            if os.path.exists(tp4):
+                try:
+                    with open(tp4, encoding="utf-8") as f:
+                        match_info = json.load(f)
+                except Exception:
+                    match_info = {}
             set_job(jid, status="done", progress=100, message="生成完成",
                     titles=titles, tts=tts_info, tts_warn=tts_warn,
                     actual_duration=actual_dur, sub_style=sub_style,
-                    duration_note=dur_note)
+                    duration_note=dur_note, match_info=match_info)
         else:
             set_job(jid, status="error", progress=0,
                     message="生成失败，请重试",
@@ -533,8 +592,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(p, "audio/mpeg")
             # 在线音色没有预录试听：现场合成一段并缓存（需联网）
             voice_id = name[:-4]
-            if voice_id in EDGE_VOICES:
-                vname = EDGE_VOICES[voice_id]
+            if voice_id in all_voice_ids():
+                vname = voice_label(voice_id)
                 last_err = "网络不通"
                 for attempt in (1, 2):  # 失败重试 1 次（Edge 免费端点偶发波动）
                     try:
@@ -584,11 +643,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/history":
             return self.send_json({"items": list_history()})
         if path == "/api/options":
+            key, ws = load_dashscope()
             return self.send_json({"industries": INDUSTRIES,
                                    "voices": VOICES,
                                    "edge_voices": EDGE_VOICES,
                                    "edge_voice_styles": EDGE_VOICE_STYLES,
+                                   "cosy_voices": COSY_VOICES,
+                                   "cosy_voice_styles": COSY_VOICE_STYLES,
+                                   "cosy_configured": bool(key and ws),
                                    "bgm_styles": BGM_STYLES})
+        if path == "/api/voices":
+            # 声音库用：CosyVoice 系统音色 + 已克隆音色 + 默认音色。
+            # cosy_configured 只告诉前端有没有配 key，key 本身绝不返回。
+            key, ws = load_dashscope()
+            store = load_cloned_voices()
+            return self.send_json({"cosy_configured": bool(key and ws),
+                                   "cosy_voices": COSY_VOICES,
+                                   "cosy_voice_styles": COSY_VOICE_STYLES,
+                                   "cloned": store.get("cloned", []),
+                                   "default_voice":
+                                       store.get("default_voice")})
         m = re.match(r"^/api/status/([0-9a-f]+)$", path)
         if m:
             job = get_job(m.group(1))
@@ -694,6 +768,86 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa
                 return self.send_json({"error": f"删除失败：{e}"}, 500)
             return self.send_json({"ok": True})
+        if path == "/api/voices/clone":
+            # 克隆音色：录音（MediaRecorder）或上传的音频/视频。
+            # 复刻走阿里云音色复刻接口（Base64 Data URI 提交，本地包无需公网 URL）。
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            name = (fields.get("name") or "我的声音").strip()[:20] or "我的声音"
+            ups = [x for x in files if x[0] == "audio"]
+            if not ups:
+                return self.send_json({"error": "请先录音或上传一段音频/视频"},
+                                      400)
+            _fn, filename, data = ups[0]
+            ext = os.path.splitext(filename)[1].lower() or ".webm"
+            if ext not in (".wav", ".mp3", ".m4a", ".webm", ".mp4",
+                           ".mov", ".ogg", ".aac", ".flac"):
+                return self.send_json({"error": "不支持的音频/视频格式"}, 400)
+            workdir = os.path.join(BASE, "clone_tmp", uuid.uuid4().hex[:12])
+            os.makedirs(workdir, exist_ok=True)
+            src = os.path.join(workdir, "ref" + ext)
+            try:
+                with open(src, "wb") as fh:
+                    fh.write(data)
+                voice_id = cosyvoice_clone_voice(src, name, workdir)
+            except Exception as e:  # noqa
+                log_traceback("clone_voice")
+                return self.send_json({"error": f"克隆失败：{e}"}, 500)
+            finally:
+                shutil.rmtree(workdir, ignore_errors=True)
+            store = load_cloned_voices()
+            entry = {"id": voice_id, "name": name,
+                     "created": int(time.time()),
+                     "model": "cosyvoice-v3-flash", "source": "clone"}
+            store["cloned"].append(entry)
+            if not store.get("default_voice"):
+                store["default_voice"] = voice_id
+            save_cloned_voices(store)
+            return self.send_json({"ok": True, "voice": entry})
+        if path == "/api/voices/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            vid = str(data.get("id") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_\-]+", vid):
+                return self.send_json({"error": "音色不存在"}, 404)
+            store = load_cloned_voices()
+            if not any(c.get("id") == vid for c in store["cloned"]):
+                return self.send_json({"error": "音色不存在"}, 404)
+            cosyvoice_delete_voice(vid)  # 尽力删远端，失败也不拦本地删除
+            store["cloned"] = [c for c in store["cloned"]
+                               if c.get("id") != vid]
+            if store.get("default_voice") == vid:
+                store["default_voice"] = (store["cloned"][0]["id"]
+                                          if store["cloned"] else None)
+            save_cloned_voices(store)
+            _remove_quiet(os.path.join(BASE, "preview", vid + ".mp3"))
+            return self.send_json({"ok": True})
+        if path == "/api/voices/default":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            vid = str(data.get("id") or "")
+            if vid not in all_voice_ids():
+                return self.send_json({"error": "音色不存在"}, 404)
+            store = load_cloned_voices()
+            store["default_voice"] = vid
+            save_cloned_voices(store)
+            return self.send_json({"ok": True})
         if path != "/api/generate":
             return self.send_json({"error": "not found"}, 404)
         body = self.read_body()
@@ -742,7 +896,7 @@ class Handler(BaseHTTPRequestHandler):
             params["duration"] = 30
         if params["industry"] not in INDUSTRIES:
             params["industry"] = "餐饮"
-        if params["voice"] not in ALL_VOICES:
+        if params["voice"] not in all_voice_ids():
             params["voice"] = "huayan"
         if params["bgm"] not in BGM_STYLES:
             params["bgm"] = "light"

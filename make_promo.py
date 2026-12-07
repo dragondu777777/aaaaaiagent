@@ -14,8 +14,15 @@
 大模型文案（可选）：把 DeepSeek API key 写进同目录 config.json
   {"deepseek_api_key": "sk-..."} 或设环境变量 DEEPSEEK_API_KEY。
   没配 key 时自动用行业模板，价格/地址只用商家填的真实信息，不编。
+
+CosyVoice 配音（可选）：把阿里云百炼的 API Key 和业务空间 ID 写进
+  同目录 config.json {"dashscope_api_key": "sk-...",
+  "dashscope_workspace_id": "xxx"}，或设环境变量 DASHSCOPE_API_KEY /
+  DASHSCOPE_WORKSPACE_ID。没配时自动回退 Edge/Piper。克隆音色存在
+  web/voices.json（不进仓库）。
 """
 import argparse
+import base64
 import importlib.util
 import json
 import os
@@ -24,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -231,6 +239,31 @@ BGM_STYLES = {
     "lively": "动感",
 }
 
+# ---------- 阿里云 CosyVoice（在线配音，中文自然；失败自动回退） ----------
+# 依据：阿里云百炼官方文档——CosyVoice HTTP API（非实时语音合成）、
+# CosyVoice 音色列表、音色复刻指南（2026-12-07 核对）。
+# 模型 cosyvoice-v3-flash（北京地域，flash 便宜；v3.5 系列无系统音色，
+# 所以不用 v3.5-flash）。调用走官方 HTTP API + requests（Windows 包内
+# 已带 requests 2.34.2，无需新依赖、无需 DashScope SDK）。
+# 接口地址需要业务空间 ID：https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com
+# key 和空间 ID 都在 config.json 里配（dashscope_api_key /
+# dashscope_workspace_id），或设环境变量 DASHSCOPE_API_KEY /
+# DASHSCOPE_WORKSPACE_ID；绝不进仓库。
+COSY_MODEL = "cosyvoice-v3-flash"
+# 系统音色（官方音色表核对过名字，三个都支持 SSML 和词级时间戳）：
+# 活泼女 / 阳光男 / 沉稳男，适合探店口播。
+COSY_VOICES = {
+    "longanhuan_v3": "女声·龙安欢",
+    "longanyang": "男声·龙安洋",
+    "longsanshu_v3": "男声·龙三叔",
+}
+COSY_VOICE_STYLES = {
+    "longanhuan_v3": "欢脱元气女",
+    "longanyang": "阳光大男孩",
+    "longsanshu_v3": "沉稳质感男",
+}
+VOICES_PATH = os.path.join(BASE, "web", "voices.json")
+
 # 成片时长（秒）→ 口播文案目标字数：中文口播正常语速约 4.5 字/秒。
 DURATIONS = (20, 30, 45, 60)
 DURATION_WORDS = {20: 90, 30: 135, 45: 200, 60: 270}
@@ -258,6 +291,112 @@ def load_config():
             cfg = {}
     key = os.environ.get("DEEPSEEK_API_KEY") or cfg.get("deepseek_api_key") or ""
     return key.strip()
+
+
+def load_dashscope():
+    """阿里云百炼（DashScope）配置：(api_key, workspace_id)。
+    config.json 的 dashscope_api_key / dashscope_workspace_id，
+    或环境变量 DASHSCOPE_API_KEY / DASHSCOPE_WORKSPACE_ID。
+    没配返回 ("", "")，调用方回退，不报错。"""
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    key = (os.environ.get("DASHSCOPE_API_KEY")
+           or cfg.get("dashscope_api_key") or "").strip()
+    ws = (os.environ.get("DASHSCOPE_WORKSPACE_ID")
+          or cfg.get("dashscope_workspace_id") or "").strip()
+    return key, ws
+
+
+def load_cloned_voices():
+    """读 web/voices.json：{"default_voice": id|None,
+    "cloned": [{id, name, created, model, source}]}。
+    文件缺失/损坏返回空结构，不报错。"""
+    data = {"default_voice": None, "cloned": []}
+    try:
+        with open(VOICES_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            if isinstance(raw.get("cloned"), list):
+                data["cloned"] = [c for c in raw["cloned"]
+                                  if isinstance(c, dict) and c.get("id")]
+            if raw.get("default_voice"):
+                data["default_voice"] = raw["default_voice"]
+    except Exception:
+        pass
+    return data
+
+
+def save_cloned_voices(data):
+    os.makedirs(os.path.dirname(VOICES_PATH), exist_ok=True)
+    tmp = VOICES_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, VOICES_PATH)
+    return data
+
+
+def is_cosy_voice(voice):
+    """系统音色或已保存的克隆音色。"""
+    if voice in COSY_VOICES:
+        return True
+    return any(c.get("id") == voice
+               for c in load_cloned_voices().get("cloned", []))
+
+
+def cosy_voice_label(voice):
+    if voice in COSY_VOICES:
+        return COSY_VOICES[voice].split("·", 1)[-1]
+    for c in load_cloned_voices().get("cloned", []):
+        if c.get("id") == voice:
+            return c.get("name") or voice
+    return voice
+
+
+def split_short_sentences(text, max_chars=15):
+    """把文案按标点切成 ≤max_chars 字的短句，供配音断句用。
+    长分句无标点时在 max_chars 处硬切，并在切口补一个逗号当停顿。
+    只加标点、不改词、不改顺序。所有后端共用，不依赖 SSML 也生效。"""
+    out = []
+    for part in re.split(r"(?<=[。！？；…])", text or ""):
+        part = part.strip()
+        if not part:
+            continue
+        for sub in re.split(r"(?<=[，、；：])", part):
+            s = sub.strip()
+            if not s:
+                continue
+            while len(s) > max_chars:
+                if len(s) <= max_chars + 2 and s[-1] in "，。！？；：、":
+                    break  # 只超一两个字且以标点结尾，整句保留
+                cut = max(s.rfind("，", 0, max_chars + 1),
+                          s.rfind("、", 0, max_chars + 1))
+                if cut <= 0:
+                    out.append(s[:max_chars] + "，")
+                    s = s[max_chars:].strip()
+                else:
+                    out.append(s[:cut + 1])
+                    s = s[cut + 1:].strip()
+            if s:
+                out.append(s)
+    return out
+
+
+def build_ssml(text, speed=1.0):
+    """文案 → SSML：短句之间加 300ms 停顿，整体语速跟 speed 走。
+    只对支持 SSML 的 CosyVoice 音色用；<speak rate> 范围 [0.5, 2]，
+    与现有语速 0.7–1.5 对得上。"""
+    sents = split_short_sentences(text)
+    esc = lambda s: (s.replace("&", "&amp;").replace("<", "&lt;")
+                     .replace(">", "&gt;"))
+    body = '<break time="300ms"/>'.join(esc(s) for s in sents)
+    return (f'<speak rate="{min(max(float(speed), 0.5), 2.0):.2f}">'
+            f"{body}</speak>")
 
 
 def template_script(shop, need, industry, price, address, duration=30):
@@ -498,6 +637,269 @@ def edge_tts(text, voice_id, speed, workdir):
     if not ok:
         raise RuntimeError(f"Edge TTS 返回的音频不可用（{why}）")
     return wav, words, dur
+
+
+def _cosy_base(workspace):
+    """CosyVoice 接入域名；DASHSCOPE_BASE_URL 仅供测试时指向 mock 服务。"""
+    override = os.environ.get("DASHSCOPE_BASE_URL", "").strip()
+    if override:
+        return override.rstrip("/")
+    return f"https://{workspace}.cn-beijing.maas.aliyuncs.com"
+
+
+def _cosy_err(resp):
+    """把 DashScope 报错读成一句中文原因（优先 code/message 字段）。"""
+    try:
+        obj = resp.json()
+        if isinstance(obj, dict):
+            code = obj.get("code") or ""
+            msg = obj.get("message") or ""
+            if code or msg:
+                return f"{code} {msg}".strip()[:300]
+    except Exception:
+        pass
+    try:
+        return (resp.text or "")[:300] or f"HTTP {resp.status_code}"
+    except Exception:
+        return f"HTTP {resp.status_code}"
+
+
+def _parse_sse_payload(payload):
+    """解析一段 SSE data 内容，返回 (音频字节, 词列表, 是否结束)。
+    词：output.sentence.words 里的 {text, begin_time, end_time}（毫秒）。"""
+    try:
+        obj = json.loads(payload)
+    except Exception:
+        return b"", [], False
+    if isinstance(obj, dict) and obj.get("code"):
+        raise RuntimeError(
+            f"CosyVoice 报错（{obj.get('code')}）："
+            f"{obj.get('message', '')}"[:300])
+    out = (obj.get("output") or {}) if isinstance(obj, dict) else {}
+    audio = b""
+    data = (out.get("audio") or {}).get("data")
+    if data:
+        try:
+            audio = base64.b64decode(data)
+        except Exception:
+            audio = b""
+    words = []
+    for w in ((out.get("sentence") or {}).get("words") or []):
+        try:
+            words.append({"text": w["text"],
+                          "start": w["begin_time"] / 1000.0,
+                          "end": w["end_time"] / 1000.0})
+        except Exception:
+            pass
+    return audio, words, out.get("finish_reason") == "stop"
+
+
+def _cosy_sse(key, workspace, voice_id, ssml_text, speed):
+    """CosyVoice SSE 流式合成：SSML 断句 + 词级时间戳。
+    返回 (音频字节, 词列表)。无音频或 HTTP 报错都抛错。"""
+    import requests
+    url = (_cosy_base(workspace)
+           + "/api/v1/services/audio/tts/SpeechSynthesizer")
+    headers = {"Authorization": f"Bearer {key}",
+               "Content-Type": "application/json",
+               "X-DashScope-SSE": "enable"}
+    body = {"model": COSY_MODEL,
+            "input": {"text": ssml_text, "voice": voice_id,
+                      "format": "wav", "sample_rate": 24000,
+                      "rate": float(speed), "enable_ssml": True,
+                      "word_timestamp_enabled": True,
+                      "language_hints": ["zh"]}}
+    r = requests.post(url, headers=headers, json=body, stream=True,
+                      timeout=(10, 120))
+    if r.status_code != 200:
+        raise RuntimeError("CosyVoice 流式合成失败：" + _cosy_err(r))
+    audio = bytearray()
+    words = []
+    data_lines = []
+    done = False
+    for line in r.iter_lines(decode_unicode=True):
+        if line is None:
+            continue
+        if line.startswith("data:"):
+            data_lines.append(line[5:].strip())
+        elif line.strip() == "":
+            if not data_lines:
+                continue
+            chunk, ws, done = _parse_sse_payload("".join(data_lines))
+            data_lines = []
+            audio.extend(chunk)
+            words.extend(ws)
+            if done:
+                break
+    if data_lines and not done:
+        chunk, ws, done = _parse_sse_payload("".join(data_lines))
+        audio.extend(chunk)
+        words.extend(ws)
+    if not audio:
+        raise RuntimeError("CosyVoice 流式合成未返回音频")
+    return bytes(audio), words
+
+
+def _cosy_plain(key, workspace, voice_id, plain_text, speed):
+    """CosyVoice 非流式合成（普通文本）：返回完整音频字节。
+    走 output.audio.url 下载（24 小时有效）；无词级时间戳。"""
+    import requests
+    url = (_cosy_base(workspace)
+           + "/api/v1/services/audio/tts/SpeechSynthesizer")
+    headers = {"Authorization": f"Bearer {key}",
+               "Content-Type": "application/json"}
+    body = {"model": COSY_MODEL,
+            "input": {"text": plain_text, "voice": voice_id,
+                      "format": "wav", "sample_rate": 24000,
+                      "rate": float(speed), "language_hints": ["zh"]}}
+    r = requests.post(url, headers=headers, json=body, timeout=90)
+    if r.status_code != 200:
+        raise RuntimeError("CosyVoice 合成失败：" + _cosy_err(r))
+    obj = r.json()
+    if isinstance(obj, dict) and obj.get("code"):
+        raise RuntimeError(
+            f"CosyVoice 报错（{obj.get('code')}）："
+            f"{obj.get('message', '')}"[:300])
+    audio_url = ((obj.get("output") or {}).get("audio") or {}).get("url")
+    if not audio_url:
+        raise RuntimeError("CosyVoice 未返回音频地址")
+    ar = requests.get(audio_url, timeout=90)
+    ar.raise_for_status()
+    if not ar.content:
+        raise RuntimeError("CosyVoice 音频下载为空")
+    return ar.content
+
+
+def cosyvoice_tts(text, voice_id, speed, workdir):
+    """CosyVoice 在线配音，返回 (wav, words, dur)。
+    先走 SSE 流式（SSML 断句 + 词级时间戳）；失败则退回普通文本
+    非流式（字幕改整句）。任一环节失败都抛错，调用方回退下一后端。"""
+    try:
+        import requests  # noqa  # Windows 包内已带 requests 2.34.2
+    except ImportError as e:
+        raise RuntimeError(f"未安装 requests（{e}），请装依赖或用其他音色")
+    key, workspace = load_dashscope()
+    if not key or not workspace:
+        raise RuntimeError(
+            "未配阿里云 DashScope key/业务空间 ID（config.json）")
+    audio = None
+    words = []
+    try:
+        audio, words = _cosy_sse(key, workspace, voice_id,
+                                 build_ssml(text, speed), speed)
+    except Exception as e:
+        print(f"CosyVoice 流式合成失败（{e}），改用普通文本非流式重试",
+              flush=True)
+    if audio is None:
+        audio = _cosy_plain(key, workspace, voice_id, text, speed)
+        words = []
+    raw = os.path.join(workdir, "cosy_voice.wav")
+    with open(raw, "wb") as f:
+        f.write(audio)
+    wav = os.path.join(workdir, "voice.wav")
+    r = subprocess.run([FFMPEG, "-y", "-i", rel(raw), "-ar", "44100",
+                        "-ac", "1", rel(wav)],
+                       capture_output=True, text=True, cwd=BASE,
+                       encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError("CosyVoice 音频转码失败：" + (r.stderr or "")[-500:])
+    dur = probe_duration(wav)
+    words = [w for w in words if w["start"] < dur]
+    if not words:
+        # 词级时间戳缺失只降级字幕，不丢音频。
+        print("CosyVoice 未返回词级时间戳，音频保留，字幕改用整句", flush=True)
+    ok, why = wav_has_audio(wav)
+    if not ok:
+        raise RuntimeError(f"CosyVoice 返回的音频不可用（{why}）")
+    return wav, words, dur
+
+
+def cosyvoice_clone_voice(audio_path, name, workdir):
+    """调音色复刻接口创建自定义音色，返回 voice_id。
+    audio_path：录音/上传的音频或视频文件。内部用 FFmpeg 抽音轨、
+    转 16kHz 单声道 16-bit WAV、取前 20 秒，再以 Base64 Data URI 提交
+    ——官方文档明确支持 Base64 Data URI，本地包不需要公网 URL 也能走通。
+    音频要求（官方）：WAV 16-bit/MP3/M4A，10–20 秒最佳，≤60 秒，
+    ≤10MB，≥16kHz，至少 5 秒连续清晰朗读。"""
+    try:
+        import requests  # noqa
+    except ImportError as e:
+        raise RuntimeError(f"未安装 requests（{e}），请装依赖或用其他音色")
+    key, workspace = load_dashscope()
+    if not key or not workspace:
+        raise RuntimeError(
+            "未配阿里云 DashScope key/业务空间 ID（config.json）")
+    wav = os.path.join(workdir, "clone_ref.wav")
+    r = subprocess.run(
+        [FFMPEG, "-y", "-i", rel(audio_path), "-vn", "-ac", "1",
+         "-ar", "16000", "-sample_fmt", "s16", "-t", "20", rel(wav)],
+        capture_output=True, text=True, cwd=BASE,
+        encoding="utf-8", errors="replace")
+    if r.returncode != 0 or not os.path.exists(wav):
+        raise RuntimeError("音频提取失败：" + (r.stderr or "")[-300:])
+    dur = probe_duration(wav)
+    if dur < 10:
+        raise RuntimeError(
+            f"参考音频只有 {dur:.1f} 秒，至少需要 10 秒清晰人声")
+    if os.path.getsize(wav) > 10 * 1024 * 1024:
+        raise RuntimeError("参考音频超过 10MB，请录短一点")
+    with open(wav, "rb") as f:
+        data_uri = ("data:audio/wav;base64,"
+                    + base64.b64encode(f.read()).decode("ascii"))
+    base = _cosy_base(workspace)
+    headers = {"Authorization": f"Bearer {key}",
+               "Content-Type": "application/json"}
+    url = base + "/api/v1/services/audio/tts/customization"
+    body = {"model": "voice-enrollment",
+            "input": {"action": "create_voice",
+                      "target_model": COSY_MODEL,
+                      "prefix": (name or "我的声音")[:20],
+                      "audio": data_uri}}
+    resp = requests.post(url, headers=headers, json=body, timeout=120)
+    if resp.status_code != 200:
+        raise RuntimeError("音色复刻失败：" + _cosy_err(resp))
+    obj = resp.json()
+    voice_id = (obj.get("output") or {}).get("voice_id")
+    if not voice_id:
+        raise RuntimeError("音色复刻未返回 voice_id：" + str(obj)[:300])
+    # 轮询状态直到 OK（官方示例最多 30 次，每次 1 秒；这里放宽到 60 秒）。
+    for _ in range(60):
+        q = requests.post(
+            url, headers=headers, timeout=30,
+            json={"model": "voice-enrollment",
+                  "input": {"action": "query_voice",
+                            "voice_id": voice_id}})
+        if q.status_code == 200:
+            st = (q.json().get("output") or {}).get("status")
+            if st == "OK":
+                return voice_id
+            if st and st != "DEPLOYING":
+                raise RuntimeError(f"音色复刻失败，状态：{st}")
+        time.sleep(1)
+    raise RuntimeError("音色复刻超时（60 秒未就绪），请稍后在声音库重试")
+
+
+def cosyvoice_delete_voice(voice_id):
+    """尽力删除远端复刻音色；失败不抛错（本地记录照常删）。
+    动作名按官方 create_voice/query_voice 的命名规律取 delete_voice，
+    未经真接口验证——远端删不掉时音色仍占账号配额，可去百炼控制台手动删。"""
+    try:
+        key, workspace = load_dashscope()
+        if not key or not workspace:
+            return False
+        import requests
+        url = (_cosy_base(workspace)
+               + "/api/v1/services/audio/tts/customization")
+        r = requests.post(
+            url, headers={"Authorization": f"Bearer {key}",
+                          "Content-Type": "application/json"},
+            json={"model": "voice-enrollment",
+                  "input": {"action": "delete_voice",
+                            "voice_id": voice_id}},
+            timeout=30)
+        return r.status_code == 200
+    except Exception:
+        return False
 
 
 def fmt_ts(sec):
@@ -925,6 +1327,226 @@ def _video_shot_filter(idx, src_start, enc_dur, direction):
             f"crop={crop},scale={W}:{H},fps=30,setsar=1")
 
 
+# ---------- 画面按文案自动匹配 ----------
+# 流程：镜头切好后，每段素材中间抽一帧小图；配了 DeepSeek key 时，
+# 用同一个 key 调 deepseek-flash 识图打标签（物品/场所/动作），再按
+# 关键词重叠把镜头配给提到它的那句口播；没配 key / 识图失败时，
+# 画面保持今天的顺序播，不多一次调用、不报错。
+VISION_PROMPT = (
+    "请用中文列出这张画面里看得见的具体事物：物品、场所、动作，"
+    "每项 2-4 个字，只输出关键词，用顿号分隔，不要解释，最多 8 个。"
+)
+VISION_TIMEOUT = 30       # 单张识图超时（秒）
+VISION_WORKERS = 4        # 并行识图数
+
+
+def _clean_tag(t):
+    return re.sub(r"[\s,，。；、！？：\"'()（）【】\[\]]+", "", t or "")
+
+
+def _parse_tags(text):
+    """把识图返回的关键词切成列表（顿号/逗号/换行分隔，每项 1–8 字）。"""
+    if not text:
+        return []
+    tags = []
+    for p in re.split(r"[、，,；;\n\r]+", text):
+        t = _clean_tag(p)
+        if 1 <= len(t) <= 8 and t not in tags:
+            tags.append(t)
+    return tags[:8]
+
+
+def vision_tags_for_image(key, jpg_path):
+    """调 DeepSeek 视觉（deepseek-flash，同 key）识别一张帧图的关键词。
+    失败返回 None：调用方回退顺序，不让识图失败弄坏生成。"""
+    try:
+        with open(jpg_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+    except OSError as e:
+        print(f"识图：读帧图失败（{e}），该镜头不打标签", flush=True)
+        return None
+    body = json.dumps({
+        "model": "deepseek-flash",
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": VISION_PROMPT},
+                {"type": "image_url", "image_url": {
+                    "url": f"data:image/jpeg;base64,{b64}"}},
+            ],
+        }],
+        "temperature": 0.2,
+        "max_tokens": 120,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.deepseek.com/chat/completions", data=body,
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=VISION_TIMEOUT) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        text = data["choices"][0]["message"]["content"]
+    except Exception as e:
+        print(f"识图：DeepSeek 调用失败（{e}），该镜头不打标签",
+              flush=True)
+        return None
+    tags = _parse_tags(text)
+    if not tags:
+        print(f"识图：返回无法解析（{str(text)[:60]}），该镜头不打标签",
+              flush=True)
+        return None
+    return tags
+
+
+def extract_shot_frame(media_path, shot_mid, workdir, name):
+    """从一段素材的 shot_mid（秒，素材内时间）抽一帧 480 宽小图供识图。
+    照片直接取原图；视频先对源时长取余（素材循环播时切点可能超出一轮）。
+    失败返回 None。"""
+    frames_dir = os.path.join(workdir, "frames")
+    os.makedirs(frames_dir, exist_ok=True)
+    out = os.path.join(frames_dir, name)
+    ext = os.path.splitext(media_path)[1].lower()
+    ss = []
+    if ext in VIDEO_EXTS:
+        try:
+            src_dur = probe_duration(media_path) or 0
+        except Exception:
+            src_dur = 0
+        t = shot_mid % src_dur if src_dur > 0 else shot_mid
+        if src_dur > 0:
+            t = min(max(t, 0.05), src_dur - 0.05)
+        ss = ["-ss", f"{t:.3f}"]
+    r = subprocess.run(
+        [FFMPEG, "-y", *ss, "-i", rel(media_path), "-frames:v", "1",
+         "-vf", "scale=480:-1", "-q:v", "5", rel(out)],
+        capture_output=True, text=True, cwd=BASE,
+        encoding="utf-8", errors="replace")
+    if r.returncode != 0 or not os.path.exists(out):
+        return None
+    return out
+
+
+def _match_score(tags, text):
+    """一句口播与一组标签的重叠分：标签原文出现在句子里算分，
+    3 字以上标签算 2 分（更具体，误撞更少）。"""
+    score = 0
+    for t in tags or []:
+        if t and t in text:
+            score += 2 if len(t) >= 3 else 1
+    return score
+
+
+def match_shots(segments, sentences, tags_list):
+    """按文案重排镜头：每个时间格子（位置、时长不变）只换播哪段素材。
+    第一遍先把能配上关键词的格子配好（关键句优先，不被前面的
+    无关键词格子把合适的镜头占走）；第二遍剩下的格子按原顺序补
+    未用的镜头。保证每个格子都有画面、每个镜头只用一次。
+    返回 (新 segments, 配上画面的格子数, 明细)。
+    明细：[(格子序号, 句子文本, 标签, 是否配上)]。"""
+    n = len(segments)
+    if n == 0:
+        return segments, 0, []
+    # 格子时间区间
+    starts, t = [], 0.0
+    for (_k, _i, disp, _s, _d) in segments:
+        starts.append(t)
+        t += disp
+    ends = [starts[j] + segments[j][2] for j in range(n)]
+
+    def slot_text(j):
+        parts = []
+        for (s, e, text) in sentences:
+            if s < ends[j] and e > starts[j]:
+                parts.append(text)
+        return "".join(parts)
+
+    texts = [slot_text(j) for j in range(n)]
+    used = [False] * n
+    order = [None] * n  # order[j] = 原镜头序号，播在第 j 个格子
+    for j in range(n):
+        best, best_score = -1, 0
+        for i in range(n):
+            if used[i]:
+                continue
+            sc = _match_score(tags_list[i], texts[j])
+            if sc > best_score:
+                best, best_score = i, sc
+        if best >= 0:
+            used[best] = True
+            order[j] = best
+    for j in range(n):
+        if order[j] is None:
+            order[j] = next(i for i in range(n) if not used[i])
+            used[order[j]] = True
+    details = [(j, texts[j], list(tags_list[order[j]] or []),
+                _match_score(tags_list[order[j]], texts[j]) > 0)
+               for j in range(n)]
+    matched = sum(1 for (_j, _t, _g, m) in details if m)
+    new_segments = []
+    for j, i in enumerate(order):
+        kind, midx, _disp, src_start, direction = segments[i]
+        new_segments.append((kind, midx, segments[j][2], src_start,
+                             direction))
+    return new_segments, matched, details
+
+
+def apply_scene_matching(media, segments, sentences, workdir):
+    """画面按文案匹配：抽帧 → 识图打标签 → 按关键词重排镜头。
+    返回 (match_info, segments)。
+    没配 key、没有字幕句子、只有一个镜头时直接顺序，不调用识图。"""
+    info = {"mode": "sequential", "tagged": 0, "total": len(segments),
+            "matched": 0, "reason": "", "details": []}
+    if len(segments) <= 1 or not sentences:
+        print("画面匹配：顺序播放（镜头只有一段，无需匹配）", flush=True)
+        return info, segments
+    key = load_config()
+    if not key:
+        info["reason"] = "未配 DeepSeek key"
+        print("画面匹配：顺序播放（未配 DeepSeek key）", flush=True)
+        return info, segments
+    # 抽帧：每段素材中间抽一张小图
+    frames = []
+    for j, (kind, midx, disp, src_start, _d) in enumerate(segments):
+        mid = src_start + disp / 2 if kind == "video" else 0.0
+        frames.append(extract_shot_frame(media[midx], mid, workdir,
+                                         f"shot_{j:02d}.jpg"))
+    if not any(frames):
+        info["reason"] = "抽帧失败"
+        print("画面匹配：顺序播放（抽帧失败）", flush=True)
+        return info, segments
+    # 识图：并行调 deepseek-flash，单张失败只丢该张标签
+    from concurrent.futures import ThreadPoolExecutor
+    tags_list = [None] * len(segments)
+    with ThreadPoolExecutor(max_workers=VISION_WORKERS) as ex:
+        futs = {ex.submit(vision_tags_for_image, key, f): j
+                for j, f in enumerate(frames) if f}
+        for fut, j in futs.items():
+            try:
+                tags_list[j] = fut.result()
+            except Exception as e:
+                print(f"识图：第 {j + 1} 个镜头失败（{e}）", flush=True)
+                tags_list[j] = None
+    n_tagged = sum(1 for t in tags_list if t)
+    if n_tagged == 0:
+        info["reason"] = "识图失败"
+        print("画面匹配：顺序播放（识图失败，已回退）", flush=True)
+        return info, segments
+    new_segments, matched, details = match_shots(segments, sentences,
+                                                 tags_list)
+    info.update(mode="vision", tagged=n_tagged, matched=matched,
+                details=[{"slot": j + 1, "sentence": text[:40],
+                          "tags": tags, "matched": m}
+                         for (j, text, tags, m) in details])
+    print(f"画面匹配：DeepSeek 识图（{n_tagged}/{len(segments)} 个镜头"
+          f"打上标签，{matched} 句配上画面）", flush=True)
+    for (j, text, tags, m) in details:
+        if m:
+            short = text[:12] + ("…" if len(text) > 12 else "")
+            print(f"画面匹配：第 {j + 1} 个镜头 “{short}” → "
+                  f"{'、'.join(tags)}", flush=True)
+    return info, new_segments
+
+
 def piper_tts(text, voice, speed, workdir):
     """Piper 离线配音。候选后端按顺序试，全部失败才报错（不静默出无声视频）。
     返回 (wav, 时长)。"""
@@ -976,38 +1598,69 @@ def piper_tts(text, voice, speed, workdir):
 
 def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14):
     """配音总入口。返回 (wav, 字幕路径, 时长, info)。
-    Edge 在线音色失败时自动回退 Piper 离线音色，并在 info['note'] 写明原因。
-    max_chars：字幕单行最长字数（按字幕样式定），写字幕时就按它切行。"""
+    优先级：CosyVoice（已配 key 时）→ Edge → Piper；任一环节失败都
+    自动回退下一后端，并在 info['note'] 写明实际用的后端/音色，不静默。
+    max_chars：字幕单行最长字数（按字幕样式定），写字幕时就按它切行。
+    断句：所有后端共用——文案先拆成 ≤15 字短句再送配音，念出来有停顿。"""
     info = {"backend": "piper", "voice": voice, "note": ""}
+    notes = []  # 前面后端失败的原因，成功时一并写进结果页，不静默。
+    # 断句优化：长句拆短（只加标点、不改词），所有后端都受益。
+    plain = "".join(split_short_sentences(text))
+    if is_cosy_voice(voice):
+        try:
+            wav, words, dur = cosyvoice_tts(plain, voice, speed, workdir)
+            info.update(backend="cosyvoice", voice=voice)
+            label = cosy_voice_label(voice)
+            if words and word_subs != "off":
+                sub = write_word_ass(words, dur, workdir, None,
+                                     max_chars=max_chars)
+                base = f"CosyVoice 配音（{label}），逐词字幕"
+            elif words:
+                sub = sentence_srt_from_words(words, dur, workdir,
+                                              max_chars=max_chars)
+                base = f"CosyVoice 配音（{label}），整句字幕"
+            else:
+                sub = write_sentence_srt(plain, dur, workdir,
+                                         max_chars=max_chars)
+                base = (f"CosyVoice 配音（{label}），"
+                        "词级时间戳缺失，改用整句字幕")
+            info["note"] = "；".join(notes + [base]) if notes else base
+            return wav, sub, dur, info
+        except Exception as e:
+            notes.append(f"CosyVoice 配音失败（{e}），已回退 Edge 在线音色")
+            info["fallback_reason"] = str(e)
+            print(notes[-1], flush=True)
+            voice = "zh-CN-XiaoxiaoNeural"  # 备用：Edge 在线音色（失败再回退 Piper）
     if voice in EDGE_VOICES:
         try:
-            wav, words, dur = edge_tts(text, voice, speed, workdir)
+            wav, words, dur = edge_tts(plain, voice, speed, workdir)
             info.update(backend="edge", voice=voice)
             if words and word_subs != "off":
                 sub = write_word_ass(words, dur, workdir, None,
                                      max_chars=max_chars)
-                info["note"] = "Edge 配音，逐词字幕"
+                base = "Edge 配音，逐词字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
                                               max_chars=max_chars)
-                info["note"] = "Edge 配音，整句字幕（按词级时间切句）"
+                base = "Edge 配音，整句字幕（按词级时间切句）"
             else:
                 # 有音频、没词级时间戳：音频照用，字幕改整句，不回退 Piper。
-                sub = write_sentence_srt(text, dur, workdir,
+                sub = write_sentence_srt(plain, dur, workdir,
                                          max_chars=max_chars)
-                info["note"] = "Edge 配音成功，词级时间戳缺失，改用整句字幕"
+                base = "Edge 配音成功，词级时间戳缺失，改用整句字幕"
+            info["note"] = "；".join(notes + [base]) if notes else base
             return wav, sub, dur, info
         except Exception as e:
-            info["note"] = f"Edge 配音失败（{e}），已回退 Piper 离线音色"
+            notes.append(f"Edge 配音失败（{e}），已回退 Piper 离线音色")
             info["fallback_reason"] = str(e)
-            print(info["note"], flush=True)
+            print(notes[-1], flush=True)
             voice = "huayan"
     # Piper 失败直接抛错：不要出一条无声成片，调用方会把原因写进日志/页面。
-    wav, dur = piper_tts(text, voice, speed, workdir)
-    sub = write_sentence_srt(text, dur, workdir, max_chars=max_chars)
+    wav, dur = piper_tts(plain, voice, speed, workdir)
+    sub = write_sentence_srt(plain, dur, workdir, max_chars=max_chars)
     info.update(backend="piper", voice=voice)
-    if not info["note"]:
-        info["note"] = "Piper 离线配音，整句字幕"
+    base = "Piper 离线配音，整句字幕"
+    info["note"] = "；".join(notes + [base]) if notes else base
     return wav, sub, dur, info
 
 
@@ -1084,7 +1737,10 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     colors = ind["colors"]
     sub = restyle_sub(sub, sub_style, workdir)
     per = dur / len(media)
-    sentences = sentences or []
+    # 句子统一成 (start, end, text)：老调用只传 (start, end) 时文本为空，
+    # 匹配不到关键词就按原顺序播，不报错。
+    sentences = [(s[0], s[1], s[2] if len(s) > 2 else "")
+                 for s in (sentences or [])]
     # ---- 规划镜头：每段素材 -> 若干 (kind, media_idx, display, src_start, dir)
     segments = []
     dirs = ["in", "out", "left", "right"]
@@ -1102,7 +1758,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
                 for k in range(1, math.ceil(per / src_dur)):
                     extra += [c + k * src_dur for c in cuts_src]
                 cuts_src = sorted(cuts_src + extra)
-            bounds = sorted(s - slot_start for (s, _e) in sentences
+            bounds = sorted(s - slot_start for (s, _e, _t) in sentences
                             if slot_start < s < slot_start + per)
             cuts = plan_video_shots(src_dur, per, cuts_src, bounds)
             pts = [0.0] + cuts + [per]
@@ -1119,6 +1775,13 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
           f"（视频 {sum(1 for s in segments if s[0] == 'video')} 个，"
           f"照片 {sum(1 for s in segments if s[0] == 'photo')} 个）",
           flush=True)
+    # 画面按文案匹配（有 key 时识图打标签重排镜头；否则顺序不变），
+    # 结果写进 workdir/match_info.json 供网页端在结果页明示。
+    match_info, segments = apply_scene_matching(
+        media, segments, sentences, workdir)
+    with open(os.path.join(workdir, "match_info.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(match_info, f, ensure_ascii=False)
     # ---- 渲染每段（非最后一段多编 0.3s，供淡入淡出重叠用，总时长不变）
     m = len(segments)
     inputs = []
@@ -1205,6 +1868,8 @@ def preview_voice(voice, out):
     try:
         if voice in EDGE_VOICES:
             wav, _words, _dur = edge_tts(text, voice, 1.0, workdir)
+        elif is_cosy_voice(voice):
+            wav, _words, _dur = cosyvoice_tts(text, voice, 1.0, workdir)
         else:
             wav, _dur = piper_tts(text, voice, 1.0, workdir)
     except Exception as e:
@@ -1299,7 +1964,26 @@ def main():
     ap.add_argument("--preview-voice", default="",
                     help="只生成一段音色试听 mp3，不生成视频")
     ap.add_argument("--preview-out", default="preview.mp3")
+    ap.add_argument("--clone-audio", default="",
+                    help="音色复刻：参考音频/视频路径，成功打印 voice_id")
+    ap.add_argument("--clone-name", default="我的声音",
+                    help="音色复刻：给克隆音色起的名字")
+    ap.add_argument("--delete-voice", default="",
+                    help="删除远端复刻音色（尽力而为，失败不报错）")
     a = ap.parse_args()
+
+    if a.delete_voice:
+        ok = cosyvoice_delete_voice(a.delete_voice)
+        print("远端音色删除：", "成功" if ok else "未确认（本地记录已可删除）",
+              flush=True)
+        return
+
+    if a.clone_audio:
+        voice_id = cosyvoice_clone_voice(a.clone_audio, a.clone_name,
+                                         a.workdir)
+        print(json.dumps({"voice_id": voice_id}, ensure_ascii=False),
+              flush=True)
+        return
 
     if a.preview_voice:
         preview_voice(a.preview_voice, a.preview_out)
@@ -1427,8 +2111,9 @@ def main():
         }, f, ensure_ascii=False)
     print(f"配音完成，时长 {dur:.1f}s（目标 {target}s，"
           f"{tts_info['note']}）", flush=True)
-    # 句子边界（字幕行起止时间）：自动剪辑按句子切镜头。
-    sentences = [(s, e) for (s, e, _t) in sub_line_times(sub)]
+    # 句子边界（字幕行起止时间 + 文本）：自动剪辑按句子切镜头，
+    # 画面匹配按句子文本配镜头。
+    sentences = [(s, e, t) for (s, e, t) in sub_line_times(sub)]
     bgm = pick_bgm(a.bgm, dur, a.workdir)
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
              a.shop, a.price, a.industry,

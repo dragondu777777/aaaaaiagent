@@ -184,6 +184,23 @@
   .voice .chk{position:absolute;top:6px;right:6px;width:17px;height:17px;border-radius:50%;
         background:var(--brand);color:#fff;display:none;align-items:center;justify-content:center}
   .voice.on .chk{display:flex}
+  .voice .mini{margin-top:8px;display:flex;gap:6px;justify-content:center}
+  .voice .mini button{border:1px solid var(--line);background:#fff;border-radius:8px;
+        font-size:11px;padding:3px 8px;color:var(--sub);cursor:pointer}
+  .voice .mini button.danger{color:var(--err)}
+  .hint-box{background:#fff7e6;border:1px solid #ffe1a1;border-radius:12px;padding:10px 12px;
+        font-size:12.5px;color:#8a6d1b;margin-top:8px}
+  .consent{font-size:12px;color:var(--err);background:#fff0f0;border:1px solid #ffd3d3;
+        border-radius:10px;padding:8px 10px;margin:8px 0}
+  .clone-box{border:1px dashed var(--line);border-radius:12px;padding:12px;margin-top:8px}
+  .clone-box .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+  .clone-box input[type=text]{flex:1;min-width:140px;border:1.5px solid var(--line);border-radius:10px;
+        padding:9px 10px;font-size:14px}
+  .btn-pri{border:0;background:var(--grad);color:#fff;border-radius:10px;padding:9px 14px;
+        font-size:13.5px;cursor:pointer}
+  .btn-sec{border:1.5px solid var(--line);background:#fff;border-radius:10px;padding:8px 12px;
+        font-size:13.5px;cursor:pointer}
+  .clone-msg{font-size:12.5px;color:var(--sub);margin-top:8px;min-height:16px}
 
   /* ---------- 分段 / BGM ---------- */
   .seg{display:flex;background:#f0f1f4;border-radius:12px;padding:3px;gap:2px}
@@ -381,7 +398,7 @@
       <span class="cir" style="background:linear-gradient(135deg,#06b6d4,#3b82f6)">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 4V6L7 10H4Z"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/></svg>
       </span>
-      <span class="nm">声音库</span><div class="ds">9 种配音</div>
+      <span class="nm">声音库</span><div class="ds" id="homeVoiceCount">9 种配音</div>
     </button>
     <button type="button" class="entry" data-view="media">
       <span class="cir" style="background:linear-gradient(135deg,#10b981,#34d399)">
@@ -564,7 +581,7 @@
   <section class="view" id="view-voice">
   <div class="view-head">
     <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
-    <span class="t">声音库</span><span class="s">9 种配音，点播放可试听</span>
+    <span class="t">声音库</span><span class="s" id="voiceCount">9 种配音，点播放可试听</span>
   </div>
     <div class="card" id="voiceCard">
       <div class="step"><span class="n">3</span><span class="t">配音和音乐</span>
@@ -574,6 +591,30 @@
       <div class="voices" id="voices"></div>
       <div class="lbl mt" style="color:var(--faint);font-size:12px">在线音色（Edge）· 需联网，音色更多</div>
       <div class="voices" id="edgeVoices"></div>
+      <div class="lbl mt" style="color:var(--faint);font-size:12px">阿里云音色（CosyVoice）· 中文自然，断句更像人说话</div>
+      <div class="voices" id="cosyVoices"></div>
+      <div class="hint-box hidden" id="cosyHint">阿里云音色还没配好：去阿里云百炼控制台建一个 API Key，再把业务空间 ID 一起填进电脑上 promo-video 文件夹里的 config.json（dashscope_api_key、dashscope_workspace_id），重启服务就能用。没配之前自动用 Edge / 离线音色。</div>
+
+      <div class="lbl mt">我的音色</div>
+      <div class="consent">只能克隆本人或已获授权的声音，不要用别人的录音或视频来克隆。</div>
+      <div class="voices" id="myVoices"></div>
+      <div class="clone-box">
+        <div style="font-size:13px;font-weight:600">录一段声音，克隆成你的专属音色</div>
+        <div style="font-size:12px;color:var(--faint);margin-top:4px">安静环境、不要有背景音乐，正常说话 10–30 秒，念什么都行（比如介绍一下自己的店）。</div>
+        <div class="row">
+          <button type="button" class="btn-sec" id="recBtn">开始录音</button>
+          <span id="recTimer" style="font-size:13px">00:00 / 00:30</span>
+          <span id="recState" style="font-size:12px;color:var(--faint)"></span>
+        </div>
+        <div class="row">
+          <input type="file" id="cloneFile" accept="audio/*,video/*" style="font-size:13px">
+        </div>
+        <div class="row">
+          <input type="text" id="cloneName" placeholder="给这个音色起个名字，比如：我的声音" maxlength="20">
+          <button type="button" class="btn-pri" id="cloneBtn">创建音色</button>
+        </div>
+        <div class="clone-msg" id="cloneMsg"></div>
+      </div>
 
       <div class="mt"><div class="lbl">语速</div>
         <div class="seg" id="speedSeg">
@@ -670,6 +711,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 let picked = [];
 let industry = "餐饮";  /* 仅用于模板卡高亮；生成用的行业以默认档案为准 */
 let voice = "huayan";
+let defaultVoice = null;  /* 声音库里设的默认音色（可能是克隆音色） */
 let speed = "1.0";
 let duration = 30;
 let subStyle = "auto";
@@ -963,14 +1005,29 @@ async function init() {
 
     const ventries = Object.entries(o.voices);
     const eentries = Object.entries(o.edge_voices || {});
-    voiceNames = Object.fromEntries([...ventries, ...eentries]);
-    const allVoices = [...ventries, ...eentries];
-    if (allVoices.length && !allVoices.some(([k]) => k === voice)) voice = allVoices[0][0];
+    const centries = Object.entries(o.cosy_voices || {});
+    voiceNames = Object.fromEntries([...ventries, ...eentries, ...centries]);
+    /* 克隆音色 + 默认音色（/api/voices；没配 CosyVoice key 时克隆区照常显示，创建会报提示） */
+    let cloned = [];
+    try {
+      const vj = await fetchJson("/api/voices");
+      cloned = vj.cloned || [];
+      $("cosyHint").classList.toggle("hidden", vj.cosy_configured !== false);
+      if (vj.default_voice) defaultVoice = vj.default_voice;
+      cloned.forEach(c => { voiceNames[c.id] = c.name; });
+    } catch (e) { /* 声音库接口失败不影响主流程 */ }
+    const allVoices = [...ventries, ...eentries, ...centries,
+                       ...cloned.map(c => [c.id, c.name])];
+    if (defaultVoice && allVoices.some(([k]) => k === defaultVoice)) voice = defaultVoice;
+    else if (allVoices.length && !allVoices.some(([k]) => k === voice)) voice = allVoices[0][0];
+    const vc = $("voiceCount"); if (vc) vc.textContent = allVoices.length + " 种配音，点播放可试听";
+    const hvc = $("homeVoiceCount"); if (hvc) hvc.textContent = allVoices.length + " 种配音";
     const renderVoices = (el, entries, offset) => {
       $(el).innerHTML = entries.map(([k, v], idx) => {
         const parts = String(v).split("·");
         const nm = parts[1] || v, tg = parts[0] || "";
-        const style = (o.edge_voice_styles && o.edge_voice_styles[k]) || tg;
+        const style = (o.edge_voice_styles && o.edge_voice_styles[k])
+                      || (o.cosy_voice_styles && o.cosy_voice_styles[k]) || tg;
         return `<div class="voice${k === voice ? " on" : ""}" data-v="${esc(k)}">
           <span class="chk">${CHECK}</span>
           <div class="av" style="background:${AV_COLORS[(offset + idx) % AV_COLORS.length]}">${esc(nm.slice(0, 1))}</div>
@@ -979,8 +1036,29 @@ async function init() {
         </div>`;
       }).join("");
     };
+    const renderMyVoices = (list) => {
+      const el = $("myVoices");
+      if (!el) return;
+      if (!list.length) {
+        el.innerHTML = `<div style="grid-column:1/-1;font-size:12.5px;color:var(--faint);padding:6px 2px">还没有克隆音色，录一段或上传音频就能创建。</div>`;
+        return;
+      }
+      el.innerHTML = list.map(c => `
+        <div class="voice${c.id === voice ? " on" : ""}" data-v="${esc(c.id)}">
+          <span class="chk">${CHECK}</span>
+          <div class="av" style="background:#8b5cf6">${esc((c.name || "?").slice(0, 1))}</div>
+          <div class="nm">${esc(c.name || "我的音色")}</div><div class="tg">克隆音色${c.id === defaultVoice ? " · 默认" : ""}</div>
+          <button type="button" class="play" data-p="${esc(c.id)}" aria-label="试听">${PLAY}</button>
+          <div class="mini">
+            <button type="button" data-def="${esc(c.id)}">设为默认</button>
+            <button type="button" class="danger" data-del="${esc(c.id)}">删除</button>
+          </div>
+        </div>`).join("");
+    };
     renderVoices("voices", ventries, 0);
     renderVoices("edgeVoices", eentries, ventries.length);
+    renderVoices("cosyVoices", centries, ventries.length + eentries.length);
+    renderMyVoices(cloned);
     document.querySelectorAll(".voice").forEach(c => {
       c.onclick = e => {
         if (e.target.closest(".play")) return;
@@ -992,6 +1070,30 @@ async function init() {
     });
     document.querySelectorAll(".voice .play").forEach(b => {
       b.onclick = e => { e.stopPropagation(); togglePreview(b.dataset.p, b); };
+    });
+    /* 克隆音色的小按钮：设为默认 / 删除（点小按钮不触发卡片选中） */
+    document.querySelectorAll("[data-def]").forEach(b => {
+      b.onclick = async e => {
+        e.stopPropagation();
+        try {
+          await postJson("/api/voices/default", {id: b.dataset.def});
+          defaultVoice = b.dataset.def;
+          voice = b.dataset.def;
+          init(); updateVoiceLine();
+        } catch (err) { showErr(err.message || "设置失败"); }
+      };
+    });
+    document.querySelectorAll("[data-del]").forEach(b => {
+      b.onclick = async e => {
+        e.stopPropagation();
+        if (!confirm("确定删除这个克隆音色吗？删了就不能再用它生成了。")) return;
+        try {
+          await postJson("/api/voices/delete", {id: b.dataset.del});
+          if (voice === b.dataset.del) voice = "huayan";
+          if (defaultVoice === b.dataset.del) defaultVoice = null;
+          init(); updateVoiceLine();
+        } catch (err) { showErr(err.message || "删除失败"); }
+      };
     });
 
     const bentries = Object.entries(o.bgm_styles);
@@ -1153,7 +1255,7 @@ async function loadHistory() {
       return `<div class="hist-item">
         <div class="thumb2"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg></div>
         <div class="meta"><div class="nm">${esc(it.shop || "宣传片")}</div>
-        <div class="sub">${it.industry ? `<span class="tag">${esc(it.industry)}</span>` : ""}${it.sub_style && it.sub_style.label ? `<span class="tag">字幕${esc(it.sub_style.label)}</span>` : ""}<span>${when}</span></div></div>
+        <div class="sub">${it.industry ? `<span class="tag">${esc(it.industry)}</span>` : ""}${it.sub_style && it.sub_style.label ? `<span class="tag">字幕${esc(it.sub_style.label)}</span>` : ""}${it.match_info && it.match_info.mode === "vision" ? `<span class="tag">画面已匹配</span>` : ""}<span>${when}</span></div></div>
         <div class="acts">
           <a href="/video/${esc(it.id)}" target="_blank" aria-label="播放"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg></a>
           <a href="/download/${esc(it.id)}" aria-label="下载"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg></a>
@@ -1281,6 +1383,8 @@ $("go").onclick = async () => {
             : `目标时长 ${j.duration || 30} 秒`)
             + (j.sub_style && j.sub_style.label
               ? ` · 字幕：${j.sub_style.label}` : "")
+            + (j.match_info && j.match_info.mode === "vision"
+              ? ` · 画面已按文案匹配` : "")
             + (j.duration_note ? ` · ${j.duration_note}` : "");
           $("player").src = "/video/" + id;
           $("dl").href = "/download/" + id;
@@ -1308,6 +1412,99 @@ $("go").onclick = async () => {
       }
     } catch (e) { /* 网络抖动，继续轮询 */ }
   }, 1500);
+};
+
+/* ---------- 克隆音色：手机录音 / 上传音频 ---------- */
+let mediaRec = null, recChunks = [], recStream = null, recTimer = null, recSecs = 0, recBlob = null;
+const fmtRec = s => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+async function startRecording() {
+  if (mediaRec && mediaRec.state === "recording") return stopRecording();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showErr("这个浏览器不支持录音，请换手机自带浏览器打开"); return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+  } catch (e) {
+    showErr("录音需要麦克风权限，请在浏览器设置里允许后重试"); return;
+  }
+  recStream = stream; recChunks = []; recBlob = null;
+  try {
+    mediaRec = new MediaRecorder(stream);
+  } catch (e) {
+    stream.getTracks().forEach(t => t.stop());
+    showErr("这个浏览器不支持录音，请换手机自带浏览器打开"); return;
+  }
+  mediaRec.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+  mediaRec.onstop = () => {
+    if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
+    recBlob = new Blob(recChunks, {type: mediaRec.mimeType || "audio/webm"});
+    $("recState").textContent = recSecs >= 10 ? `已录 ${recSecs} 秒，点“创建音色”就能用`
+      : `只录了 ${recSecs} 秒，至少要 10 秒，再录一段`;
+    $("cloneMsg").textContent = recSecs >= 10 ? "录音已就绪，点“创建音色”" : "";
+  };
+  mediaRec.start(250);
+  recSecs = 0;
+  $("recBtn").textContent = "停止录音";
+  $("recTimer").textContent = "00:00 / 00:30";
+  $("recState").textContent = "正在录音…安静环境，正常说话";
+  recTimer = setInterval(() => {
+    recSecs++;
+    $("recTimer").textContent = fmtRec(recSecs) + " / 00:30";
+    if (recSecs >= 30) stopRecording();
+  }, 1000);
+}
+function stopRecording() {
+  if (recTimer) { clearInterval(recTimer); recTimer = null; }
+  if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
+  $("recBtn").textContent = "开始录音";
+}
+async function postJson(url, obj) {
+  let r;
+  try {
+    r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"},
+                          body: JSON.stringify(obj)});
+  } catch (e) {
+    throw new Error("连不上本机服务，请确认黑窗口开着、再重开一次 启动.bat");
+  }
+  const j = await readJson(r);
+  if (!r.ok) throw new Error(j.error || "操作失败");
+  return j;
+}
+async function createClone(blob, filename) {
+  const name = ($("cloneName").value || "").trim() || "我的声音";
+  const fd = new FormData();
+  fd.append("name", name);
+  fd.append("audio", blob, filename);
+  $("cloneMsg").textContent = "正在创建音色，请稍等（约十几秒）…";
+  try {
+    const r = await fetch("/api/voices/clone", {method: "POST", body: fd});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "创建失败");
+    $("cloneMsg").textContent = "音色已创建：" + j.voice.name + "，已设为当前音色";
+    voice = j.voice.id;
+    defaultVoice = j.voice.id;
+    init(); updateVoiceLine();
+  } catch (e) {
+    $("cloneMsg").textContent = "创建失败：" + (e.message || "请重试");
+  }
+}
+$("recBtn").onclick = () => {
+  if (mediaRec && mediaRec.state === "recording") stopRecording();
+  else startRecording();
+};
+$("cloneBtn").onclick = () => {
+  const f = $("cloneFile").files[0];
+  if (f) return createClone(f, f.name);
+  if (recBlob) {
+    if (recSecs < 10) { $("cloneMsg").textContent = "录音不到 10 秒，克隆效果不好，再录一段"; return; }
+    return createClone(recBlob, "recording.webm");
+  }
+  $("cloneMsg").textContent = "先点“开始录音”录一段，或在上面选一个音频/视频文件";
+};
+$("cloneFile").onchange = () => {
+  const f = $("cloneFile").files[0];
+  if (f) { recBlob = null; $("cloneMsg").textContent = "已选文件：" + f.name + "，点“创建音色”"; }
 };
 
 $("again").onclick = () => location.reload();

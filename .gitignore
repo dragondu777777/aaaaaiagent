@@ -10,3 +10,5 @@ config.json
 __pycache__/
 *.pyc
 demo.mp4
+web/voices.json
+web/clone_tmp/
