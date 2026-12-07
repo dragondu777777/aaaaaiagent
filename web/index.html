@@ -636,9 +636,35 @@ let editingId = null;
 function defaultProf() {
   return profilesData.profiles.find(p => p.id === profilesData.default_id) || null;
 }
+/* 安全读 JSON：服务端一旦返回 HTML（旧版服务没重启、8765 端口被别的
+   静态文件服务器占了）或断连，这里直接给出可读原因，不再报 JSON 解析错。 */
+async function readJson(r) {
+  const ct = r.headers.get("content-type") || "";
+  const text = await r.text();
+  if (!ct.includes("application/json")) {
+    throw new Error("服务端返回的不是 JSON（状态 " + r.status + "）——"
+      + "你打开的页面可能不是本应用的服务：请关掉黑窗口重开 启动.bat，"
+      + "并检查 8765 端口是否被别的程序占用");
+  }
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error("服务端返回了看不懂的内容（" + (text || "").slice(0, 60)
+      + "），请关掉黑窗口重开 启动.bat 后重试");
+  }
+}
+async function fetchJson(url, opts) {
+  let r;
+  try {
+    r = await fetch(url, opts);
+  } catch (e) {
+    throw new Error("连不上本机服务，请确认黑窗口开着、再重开一次 启动.bat");
+  }
+  return readJson(r);
+}
 async function fetchProfiles() {
   try {
-    const j = await (await fetch("/api/profiles")).json();
+    const j = await fetchJson("/api/profiles");
     if (Array.isArray(j.profiles)) profilesData = j;
   } catch (e) {}
   updateDefaultBar();
@@ -646,12 +672,24 @@ async function fetchProfiles() {
 }
 async function postProfiles(body) {
   const r = await fetch("/api/profiles", {method: "POST",
-    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-  const j = await r.json();
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+    .catch(() => { throw new Error("连不上本机服务，请确认黑窗口开着、再重开一次 启动.bat"); });
+  const j = await readJson(r);
   if (!r.ok) throw new Error(j.error || "保存失败");
   profilesData = j;
   updateDefaultBar();
   return j;
+}
+/* 开机探针：确认连的是本应用的服务。连到错的服务器（如纯静态文件
+   服务器）时直接在页面顶部报错，而不是等保存时才报 JSON 解析错。 */
+async function checkServer() {
+  try {
+    const j = await fetchJson("/api/ping");
+    if (!j.ok || j.app !== "promo-video") throw new Error("not promo-video");
+  } catch (e) {
+    showErr("连上的不是门店宣传片的服务（" + e.message + "）——"
+      + "请关掉所有黑窗口，只留一个 启动.bat 再试");
+  }
 }
 function archLabel(p) {
   return p.industry + (p.sub ? " · " + p.sub : "");
@@ -869,8 +907,9 @@ $("addArch").onclick = () => {
 async function init() {
   renderTemplates();
   renderChips();
+  checkServer();  /* 先确认连的是本应用的服务，连错了直接在顶部提示 */
   try {
-    const o = await (await fetch("/api/options")).json();
+    const o = await fetchJson("/api/options");
     /* 一级行业下拉（档案表单用） */
     $("archIndustry").innerHTML = (o.industries || []).map(i =>
       `<option value="${esc(i)}">${esc(i)}</option>`).join("");
@@ -1120,8 +1159,9 @@ $("go").onclick = async () => {
   picked.forEach(f => fd.append("media", f));
   let id;
   try {
-    const r = await fetch("/api/generate", { method: "POST", body: fd });
-    const j = await r.json();
+    const r = await fetch("/api/generate", { method: "POST", body: fd })
+      .catch(() => { throw new Error("连不上本机服务，请确认黑窗口开着、再重开一次 启动.bat"); });
+    const j = await readJson(r);
     if (!r.ok) throw new Error(j.error || "提交失败");
     id = j.id;
   } catch (e) { $("go").disabled = false; return showErr(e.message); }
@@ -1135,7 +1175,8 @@ $("go").onclick = async () => {
   const timer = setInterval(async () => {
     try {
       const r = await fetch("/api/status/" + id);
-      const j = await r.json();
+      const j = await readJson(r).catch(() => null);
+      if (!j) return;  /* 轮询失败就等下一次，不刷掉进度 */
       const pct = j.progress || 0;
       document.querySelector(".barFill").style.width = pct + "%";
       document.querySelector(".pctNum").textContent = pct;

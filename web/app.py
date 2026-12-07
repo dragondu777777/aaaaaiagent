@@ -50,6 +50,27 @@ MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp",
 jobs = {}
 jobs_lock = threading.Lock()
 
+RUN_LOG = os.path.join(BASE, "run.log")
+
+
+def log_traceback(tag):
+    """把异常堆栈写进 run.log（黑窗口关掉后还能查），绝不抛错。"""
+    try:
+        import traceback
+        with open(RUN_LOG, "a", encoding="utf-8") as f:
+            f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')} {tag}]\n")
+            f.write(traceback.format_exc())
+    except Exception:
+        pass
+
+
+def _atomic_write_json(path, data):
+    """原子写 JSON：先写临时文件再替换，避免中途断电/杀进程导致文件截断损坏。"""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
 
 def set_job(jid, **kw):
     with jobs_lock:
@@ -122,7 +143,16 @@ def load_profiles():
                                     if isinstance(p, dict)]
                 data["default_id"] = raw.get("default_id")
         except Exception:
-            pass
+            # 文件损坏：先备份再重建，不要直接丢弃、也不要抛错导致
+            # 前端收到空响应/HTML 错误页。
+            try:
+                bak = PROFILES_PATH + ".bak"
+                if os.path.exists(bak):
+                    bak = PROFILES_PATH + ".bak2"
+                shutil.copyfile(PROFILES_PATH, bak)
+            except Exception:
+                pass
+            data = {"profiles": [], "default_id": None}
     # 迁移只跑一次：profiles.json 从未存在过、且有旧版单档案时才转；
     # 否则用户删光档案后旧 profile.json 会每次加载都把档案复活。
     if not existed and os.path.exists(PROFILE_PATH):
@@ -155,8 +185,7 @@ def load_profiles():
 def save_profiles(data):
     data = {"profiles": data.get("profiles", []),
             "default_id": data.get("default_id")}
-    with open(PROFILES_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
+    _atomic_write_json(PROFILES_PATH, data)
     return data
 
 
@@ -193,26 +222,29 @@ def _clean_profile_fields(data):
 def save_profile(data):
     """兼容老接口：把传来的单档案写成默认档案（价格/需求直接丢弃）。
     shop 为空表示删除默认档案。"""
-    data = load_profiles()
+    store = load_profiles()
     fields = _clean_profile_fields(data if isinstance(data, dict) else {})
     if not fields["shop"]:
-        if data["default_id"]:
-            data["profiles"] = [p for p in data["profiles"]
-                                if p.get("id") != data["default_id"]]
-            data["default_id"] = (data["profiles"][0]["id"]
-                                  if data["profiles"] else None)
-            save_profiles(data)
+        if store["default_id"]:
+            store["profiles"] = [p for p in store["profiles"]
+                                 if p.get("id") != store["default_id"]]
+            store["default_id"] = (store["profiles"][0]["id"]
+                                   if store["profiles"] else None)
+            save_profiles(store)
         return {}
     if fields["industry"] not in INDUSTRIES:
         fields["industry"] = "餐饮"
-    cur = default_profile()
+    # 注意：要在 store 里找当前默认档案并直接改它（不能用 default_profile()，
+    # 它是另一次 load 出来的副本，改了也存不回去）。
+    cur = next((p for p in store["profiles"]
+                if p.get("id") == store["default_id"]), None)
     if cur:
         cur.update(fields)
     else:
         cur = {"id": uuid.uuid4().hex[:8], **fields}
-        data["profiles"].append(cur)
-    data["default_id"] = cur["id"]
-    save_profiles(data)
+        store["profiles"].append(cur)
+    store["default_id"] = cur["id"]
+    save_profiles(store)
     return load_profile()
 
 
@@ -380,11 +412,39 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode()
+        self._responded = True
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _json_error(self, err, where):
+        """兜底：任何未捕获异常都记进 run.log 并返回 JSON 500，
+        绝不让前端收到 HTML 错误页或空响应。"""
+        log_traceback(where)
+        self.close_connection = True
+        if getattr(self, "_responded", False):
+            return  # 已经开始回响应了，再写一个 JSON 只会把连接搞乱
+        try:
+            self.send_json({"error": f"服务端出错（{where}）：{err}，"
+                                     "详情见 run.log"}, 500)
+        except Exception:
+            pass
+
+    def do_GET(self):
+        self._responded = False
+        try:
+            self._do_GET()
+        except Exception as e:  # noqa
+            self._json_error(e, "GET " + urlparse(self.path).path)
+
+    def do_POST(self):
+        self._responded = False
+        try:
+            self._do_POST()
+        except Exception as e:  # noqa
+            self._json_error(e, "POST " + urlparse(self.path).path)
 
     def send_file(self, path, ctype, download_name=None):
         size = os.path.getsize(path)
@@ -399,6 +459,7 @@ class Handler(BaseHTTPRequestHandler):
                     end = min(int(m.group(2)), size - 1)
                 code = 206
         length = end - start + 1
+        self._responded = True
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
@@ -428,7 +489,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.rfile.read(length)
 
-    def do_GET(self):
+    def _do_GET(self):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             return self.send_file(os.path.join(BASE, "index.html"),
@@ -483,6 +544,11 @@ class Handler(BaseHTTPRequestHandler):
                     {"error": f"{vname}试听失败（{last_err}），"
                               "可先用离线音色，或稍后重试"}, 503)
             return self.send_json({"error": "not found"}, 404)
+        if path == "/api/ping":
+            # 探针：前端用它确认自己连的是本应用的服务（而不是别的
+            # 静态文件服务器/旧版服务，后者会返回 HTML 或 404）。
+            return self.send_json({"ok": True, "app": "promo-video",
+                                   "version": "v3"})
         if path == "/api/profiles":
             return self.send_json(load_profiles())
         if path == "/api/profile":
@@ -514,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(out, "video/mp4")
         return self.send_json({"error": "not found"}, 404)
 
-    def do_POST(self):
+    def _do_POST(self):
         path = urlparse(self.path).path
         if path == "/api/profiles":
             body = self.read_body()
@@ -656,4 +722,12 @@ if __name__ == "__main__":
     os.makedirs(JOBS_DIR, exist_ok=True)
     print(f"本地打开：  http://127.0.0.1:{PORT}", flush=True)
     print(f"手机打开：  http://{lan_ip()}:{PORT}（手机和电脑连同一个 Wi-Fi）", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    try:
+        ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    except OSError as e:
+        print(f"启动失败：{PORT} 端口已被占用（{e}）——"
+              "可能已有旧的黑窗口在跑，或者别的程序占了这个端口。",
+              flush=True)
+        print("请先关掉所有黑窗口再重开 启动.bat；如果还不行，"
+              "换个端口启动：set PORT=8766 再运行。", flush=True)
+        sys.exit(1)
