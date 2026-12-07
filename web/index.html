@@ -508,13 +508,13 @@
         <button type="button" data-v="45">45秒</button>
         <button type="button" data-v="60">60秒</button>
       </div>
-      <div style="font-size:12px;color:var(--faint);margin-top:6px">按正常语速估算；调慢语速会更长。文案用大模型写时按这个时长控制字数。</div></div>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">成片时长按档位保证（±2 秒）；语速只影响说话快慢，不影响时长。文案用大模型写时按这个时长控制字数。</div></div>
       <div class="mt"><div class="lbl">字幕样式</div>
       <select id="subStyle">
         <option value="auto">随机（每次换一种）</option>
         <option value="classic">经典 · 底部白字</option>
         <option value="big">大字 · 黄色加粗</option>
-        <option value="quote">金句 · 中屏大字</option>
+        <option value="quote">金句 · 大字金句</option>
         <option value="boxed">黑底 · 白字黑底条</option>
       </select>
       <div style="font-size:12px;color:var(--faint);margin-top:6px">选随机时，每条成片轮换一种样式，结果页会写明这次用的是哪种。</div></div>    </div>
@@ -577,7 +577,8 @@
           <button type="button" data-v="1.0" class="on">正常</button>
           <button type="button" data-v="1.1">稍快</button>
           <button type="button" data-v="1.2">快</button>
-        </div></div>
+        </div>
+        <div style="font-size:12px;color:var(--faint);margin-top:6px">语速不影响成片时长（时长由档位决定），只影响说话快慢。</div></div>
 
     </div>
 
@@ -1256,7 +1257,8 @@ $("go").onclick = async () => {
             ? `成片 ${j.actual_duration} 秒（目标 ${j.duration || 30} 秒）`
             : `目标时长 ${j.duration || 30} 秒`)
             + (j.sub_style && j.sub_style.label
-              ? ` · 字幕：${j.sub_style.label}` : "");
+              ? ` · 字幕：${j.sub_style.label}` : "")
+            + (j.duration_note ? ` · ${j.duration_note}` : "");
           $("player").src = "/video/" + id;
           $("dl").href = "/download/" + id;
           $("titles").innerHTML = (j.titles || []).map(t =>

@@ -340,7 +340,9 @@ def llm_script_and_titles(key, shop, need, industry, price, address,
           "只输出 JSON：{\"script\": \"...\", \"titles\": [\"...\", \"...\", \"...\"]}"
     )
     body = json.dumps({
-        "model": "deepseek-chat",
+        # DeepSeek 已于 2026-07-24 停用 deepseek-chat / deepseek-reasoner，
+        # 现在请求会直接报错；当前正确模型名是 deepseek-flash（V4.1 Flash）。
+        "model": "deepseek-flash",
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.7,
     }).encode("utf-8")
@@ -534,9 +536,11 @@ def split_word_lines(words, max_chars=14):
     return lines
 
 
-def write_word_ass(words, dur, workdir, colors):
+def write_word_ass(words, dur, workdir, colors, max_chars=14,
+                   margin_v=300):
     """逐词字幕（ASS karaoke）：已唱到的词变黄色高亮，未唱的是白色。
-    样式与现有整句字幕一致（位置/描边/字体）。"""
+    字幕放在画面约 3/4 高度处（720x1280，MarginV=300，底部对齐），
+    每行不超过 max_chars 个字，保证只显示一行。"""
     ass = os.path.join(workdir, "voice.ass")
     header = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n"
@@ -547,13 +551,13 @@ def write_word_ass(words, dur, workdir, colors):
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
         "Style: Default,Noto Sans CJK SC,15,&H00FFFF,&HFFFFFF,&H80000000,"
-        "&H00000000,1,0,0,0,100,100,0,0,1,2,0,2,10,10,90,1\n\n"
+        f"&H00000000,1,0,0,0,100,100,0,0,1,2,0,2,10,10,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
         "Effect, Text\n"
     )
     events = []
-    for line in split_word_lines(words):
+    for line in split_word_lines(words, max_chars=max_chars):
         start = max(line[0]["start"] - 0.05, 0.0)
         end = min(line[-1]["end"] + 0.15, dur)
         if end <= start:
@@ -570,26 +574,65 @@ def write_word_ass(words, dur, workdir, colors):
     return ass
 
 
-def write_sentence_srt(text, dur, workdir):
-    """整句字幕（SRT）：按句子均分时长，Piper 模式的回退方案。"""
+def _chunk_text(text, max_chars):
+    """把一段文字切成每段不超过 max_chars 字的块（保证字幕只显示一行）：
+    先按标点断句，短句累进拼块；单个分句超长时按字硬切。"""
+    if len(text) <= max_chars:
+        return [text]
+    clauses = re.split(r"(?<=[，。；、！？])", text)
+    chunks, cur = [], ""
+    for c in clauses:
+        if not c:
+            continue
+        if len(cur) + len(c) <= max_chars:
+            cur += c
+            continue
+        if cur:
+            chunks.append(cur)
+            cur = ""
+        while len(c) > max_chars:
+            cut, rest = c[:max_chars], c[max_chars:]
+            # 别把标点孤零零留在下一块开头：挪到上一块末尾。
+            while rest and rest[0] in "，。；、！？：":
+                cut += rest[0]
+                rest = rest[1:]
+            chunks.append(cut)
+            c = rest
+        cur = c
+    if cur:
+        chunks.append(cur)
+    return chunks or [text]
+
+
+def write_sentence_srt(text, dur, workdir, max_chars=14):
+    """整句字幕（SRT）：按句子均分时长，Piper 模式的回退方案。
+    超长句子按 max_chars 切成多个事件，每行只显示一行。"""
     srt = os.path.join(workdir, "voice.srt")
     sents = [s.strip() for s in re.split(r"(?<=[。！？])", text) if s.strip()]
     total = sum(len(s) for s in sents) or 1
     t, lines = 0.0, []
-    for i, s in enumerate(sents, 1):
+    n = 1
+    for s in sents:
         seg = dur * len(s) / total
-        lines.append(f"{i}\n{fmt_ts(t)} --> {fmt_ts(t + seg)}\n{s}\n")
+        chunks = _chunk_text(s, max_chars)
+        ctotal = sum(len(c) for c in chunks) or 1
+        ct = t
+        for c in chunks:
+            cseg = seg * len(c) / ctotal
+            lines.append(f"{n}\n{fmt_ts(ct)} --> {fmt_ts(ct + cseg)}\n{c}\n")
+            n += 1
+            ct += cseg
         t += seg
     with open(srt, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     return srt
 
 
-def sentence_srt_from_words(words, dur, workdir):
+def sentence_srt_from_words(words, dur, workdir, max_chars=14):
     """Edge 有词级时间戳时，整句字幕也按真实时间切（不用均分）。"""
     srt = os.path.join(workdir, "voice.srt")
     lines = []
-    for i, line in enumerate(split_word_lines(words), 1):
+    for i, line in enumerate(split_word_lines(words, max_chars=max_chars), 1):
         start = max(line[0]["start"] - 0.05, 0.0)
         end = min(line[-1]["end"] + 0.15, dur)
         if end <= start:
@@ -603,23 +646,26 @@ def sentence_srt_from_words(words, dur, workdir):
 
 # ---------- 字幕样式（4 种，不花哨，只换观感） ----------
 # ASS 颜色是 &HAABBGGRR：黄色 &H00FFFF，白色 &HFFFFFF。
+# 位置：一律放在画面约 3/4 高度处（720x1280，文字中心约 y=960）：
+# 底部对齐 Alignment=2，MarginV 是字底到画面底边的距离，按字号微调。
+# max_chars：单行最长字数，超长句子切成多个事件，保证只显示一行。
 SUB_STYLES = {
-    "classic": {"label": "经典", "fontsize": 15, "margin_v": 90,
+    "classic": {"label": "经典", "fontsize": 15, "margin_v": 300,
                 "alignment": 2, "border_style": 1, "outline": 2,
                 "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-                "back": "&H00000000"},
-    "big": {"label": "大字", "fontsize": 26, "margin_v": 170,
+                "back": "&H00000000", "max_chars": 14},
+    "big": {"label": "大字", "fontsize": 26, "margin_v": 285,
             "alignment": 2, "border_style": 1, "outline": 2,
             "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-            "back": "&H00000000"},
-    "quote": {"label": "金句", "fontsize": 14, "margin_v": 90,
+            "back": "&H00000000", "max_chars": 10},
+    "quote": {"label": "金句", "fontsize": 30, "margin_v": 280,
               "alignment": 2, "border_style": 1, "outline": 2,
               "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-              "back": "&H00000000", "quote_fontsize": 30},
-    "boxed": {"label": "黑底", "fontsize": 15, "margin_v": 90,
+              "back": "&H00000000", "max_chars": 12},
+    "boxed": {"label": "黑底", "fontsize": 15, "margin_v": 300,
               "alignment": 2, "border_style": 3, "outline": 1,
               "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-              "back": "&H80000000"},
+              "back": "&H80000000", "max_chars": 14},
 }
 
 
@@ -703,12 +749,47 @@ def pick_quote(text):
     return clauses[0][:10]
 
 
+def _quote_event(raw, plain, start, end, max_chars):
+    """金句样式：把一行字幕换成从原文提取的金句短语（只一行，放在 3/4 处）。
+    有逐词 {\\k} 标签时，只保留金句覆盖到的词及其高亮，起止时间跟着
+    这些词走；没标签时（整句字幕）直接用金句纯文本、原起止时间。
+    提不出金句或匹配不上时，回退原句截到单行长度。"""
+    q = pick_quote(plain) or plain[:max_chars]
+    q = q[:max_chars]
+    segs = re.findall(r"\{\\k(\d+)\}([^{]*)", raw)
+    if not segs:
+        return start, end, _ass_escape(q)
+    idx = plain.find(q)
+    if idx < 0:
+        return start, end, _ass_escape(plain[:max_chars])
+    q_end = idx + len(q)
+    pos, t = 0, start
+    kept, ks, ke = [], None, None
+    for kcs, txt in segs:
+        k = int(kcs)
+        s0, s1 = pos, pos + len(txt)
+        seg_start, seg_end = t, t + k / 100.0
+        t = seg_end
+        pos = s1
+        if txt and s1 > idx and s0 < q_end:
+            kept.append((k, txt))
+            if ks is None:
+                ks = seg_start
+            ke = seg_end
+    if not kept:
+        return start, end, _ass_escape(plain[:max_chars])
+    raw_q = "".join("{\\k%d}%s" % (k, _ass_escape(x)) for k, x in kept)
+    return ks, min(ke, end), raw_q
+
+
 def restyle_sub(sub, style, workdir):
-    """非经典样式时，把字幕重写成带该样式的 .ass（逐词高亮保留）；
-    经典样式直接返回原文件，行为和以前完全一致。"""
+    """非经典样式时，把字幕重写成带该样式的 .ass（逐词高亮保留）。
+    经典样式直接返回原文件（write_word_ass 已按经典样式写好位置/行长）。
+    金句样式：不再叠加中屏大字层，每行只显示提取出的金句短语一行。"""
     if style == "classic":
         return sub
     st = SUB_STYLES[style]
+    max_chars = st["max_chars"]
     events = _parse_sub_events(sub)
     if not events:
         return sub
@@ -725,12 +806,6 @@ def restyle_sub(sub, style, workdir):
         f"1,0,0,0,100,100,0,0,{st['border_style']},{st['outline']},0,"
         f"{st['alignment']},10,10,{st['margin_v']},1\n"
     )
-    if style == "quote":
-        header += (
-            f"Style: Quote,Noto Sans CJK SC,{st['quote_fontsize']},"
-            "&H00FFFF,&H00FFFF,&H80000000,&H00000000,"
-            "1,0,0,0,100,100,0,0,1,2,0,5,10,10,0,1\n"
-        )
     header += (
         "\n[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
@@ -740,15 +815,29 @@ def restyle_sub(sub, style, workdir):
     for start, end, raw, plain in events:
         if end <= start:
             continue
+        if style == "quote":
+            qs, qe, qraw = _quote_event(raw, plain, start, end, max_chars)
+            if qe > qs:
+                body.append(
+                    f"Dialogue: 0,{fmt_ass_ts(qs)},{fmt_ass_ts(qe)},"
+                    f"Default,,0,0,0,,{qraw}")
+            continue
+        if "{" not in raw and len(plain) > max_chars:
+            # 整句字幕超长：按字数切块，时间按字数比例分
+            chunks = _chunk_text(plain, max_chars)
+            ctotal = sum(len(c) for c in chunks) or 1
+            ct = start
+            for c in chunks:
+                cseg = (end - start) * len(c) / ctotal
+                body.append(
+                    f"Dialogue: 0,{fmt_ass_ts(ct)},"
+                    f"{fmt_ass_ts(ct + cseg)},Default,,0,0,0,,"
+                    f"{_ass_escape(c)}")
+                ct += cseg
+            continue
         body.append(
             f"Dialogue: 0,{fmt_ass_ts(start)},{fmt_ass_ts(end)},Default,,"
             f"0,0,0,,{raw}")
-        if style == "quote":
-            q = pick_quote(plain)
-            if q:
-                body.append(
-                    f"Dialogue: 0,{fmt_ass_ts(start)},{fmt_ass_ts(end)},"
-                    f"Quote,,0,0,0,,{_ass_escape(q)}")
     out = os.path.join(workdir, f"voice_{style}.ass")
     with open(out, "w", encoding="utf-8") as f:
         f.write(header + "\n".join(body) + "\n")
@@ -885,23 +974,27 @@ def piper_tts(text, voice, speed, workdir):
         "Piper 配音失败（全部后端都试过）：\n" + joined + f"\n{hint}")
 
 
-def tts(text, voice, speed, workdir, word_subs="auto"):
+def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14):
     """配音总入口。返回 (wav, 字幕路径, 时长, info)。
-    Edge 在线音色失败时自动回退 Piper 离线音色，并在 info['note'] 写明原因。"""
+    Edge 在线音色失败时自动回退 Piper 离线音色，并在 info['note'] 写明原因。
+    max_chars：字幕单行最长字数（按字幕样式定），写字幕时就按它切行。"""
     info = {"backend": "piper", "voice": voice, "note": ""}
     if voice in EDGE_VOICES:
         try:
             wav, words, dur = edge_tts(text, voice, speed, workdir)
             info.update(backend="edge", voice=voice)
             if words and word_subs != "off":
-                sub = write_word_ass(words, dur, workdir, None)
+                sub = write_word_ass(words, dur, workdir, None,
+                                     max_chars=max_chars)
                 info["note"] = "Edge 配音，逐词字幕"
             elif words:
-                sub = sentence_srt_from_words(words, dur, workdir)
+                sub = sentence_srt_from_words(words, dur, workdir,
+                                              max_chars=max_chars)
                 info["note"] = "Edge 配音，整句字幕（按词级时间切句）"
             else:
                 # 有音频、没词级时间戳：音频照用，字幕改整句，不回退 Piper。
-                sub = write_sentence_srt(text, dur, workdir)
+                sub = write_sentence_srt(text, dur, workdir,
+                                         max_chars=max_chars)
                 info["note"] = "Edge 配音成功，词级时间戳缺失，改用整句字幕"
             return wav, sub, dur, info
         except Exception as e:
@@ -911,7 +1004,7 @@ def tts(text, voice, speed, workdir, word_subs="auto"):
             voice = "huayan"
     # Piper 失败直接抛错：不要出一条无声成片，调用方会把原因写进日志/页面。
     wav, dur = piper_tts(text, voice, speed, workdir)
-    sub = write_sentence_srt(text, dur, workdir)
+    sub = write_sentence_srt(text, dur, workdir, max_chars=max_chars)
     info.update(backend="piper", voice=voice)
     if not info["note"]:
         info["note"] = "Piper 离线配音，整句字幕"
@@ -1063,19 +1156,27 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     vchain += f"{drawtext_filter(title_text, 36, 34, 'white', colors['title'], workdir, 'title.txt')}[vt];"
     cur = "vt"
     if price:
-        vchain += (f"[{cur}]{drawtext_filter(price, 'h-300', 36, 'white', colors['price'], workdir, 'price.txt')}[vp];")
+        # 价格条放在字幕下方（字幕底约 y=1000），避免和 3/4 处的字幕重叠。
+        vchain += (f"[{cur}]{drawtext_filter(price, 'h-190', 36, 'white', colors['price'], workdir, 'price.txt')}[vp];")
         cur = "vp"
-    # 字幕：经典样式沿用原来的 force_style（.ass 卡拉OK / .srt 白色）；
-    # 其余样式已在 .ass 文件里写好，只强制字体，避免覆盖字号/位置。
+    # 字幕：经典样式沿用原来的 force_style（.ass 卡拉OK / .srt 白色），
+    # 位置改到画面约 3/4 高度处。注意 .ass 和 .srt 的坐标空间不一样：
+    # .ass 自带 PlayRes 720x1280，MarginV=300 就是画面 3/4 处；
+    # .srt 没有 PlayRes，libass 默认按 384x288 算再放大到 1280，
+    # MarginV=300 会超出 288 被顶出画面，实测 MarginV=65 时字底约 y=991、
+    # 字中心约 y=961，正好是 3/4 处。其余样式已在 .ass 文件里写好，
+    # 只强制字体，避免覆盖字号/位置。
     if sub_style == "classic":
         if sub.lower().endswith(".ass"):
             prim, sec = "&H00FFFF", "&HFFFFFF"
+            mv = SUB_STYLES["classic"]["margin_v"]
         else:
             prim, sec = colors["sub"], "&HFFFFFF"
+            mv = 65  # .srt 坐标空间是 384x288，65 对应画面约 y=960
         force = (f"force_style='FontName=Noto Sans CJK SC,FontSize=15,Bold=1,"
                  f"PrimaryColour={prim},SecondaryColour={sec},"
                  f"OutlineColour=&H80000000,Outline=2,"
-                 f"MarginV=90,Alignment=2'")
+                 f"MarginV={mv},Alignment=2'")
     else:
         force = "force_style='FontName=Noto Sans CJK SC'"
     vchain += (
@@ -1123,6 +1224,56 @@ def preview_voice(voice, out):
     print("试听：", out, flush=True)
 
 
+def expansion_sentences(script, industry, needed_chars, eff_speed=1.0):
+    """从行业 extras/scene/cta 里取文案里没用过的句子，补足缺口字数。
+    只用已有的通用卖点句，不编价格/优惠/地址。
+    取多少句看语速留的余地：语速已快（没多少加速余地）时宁可少补一点，
+    补少了还能靠调慢语速救回来；补多了在 1.5 上限就救不回来了。
+    语速已慢时反过来，宁可多补一点。"""
+    ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
+    pool = list(ind.get("extra", []))
+    if ind.get("scene"):
+        pool.append(ind["scene"])
+    for extra in (ind.get("points", ""), ind.get("cta", "")):
+        if extra:
+            pool.append(extra)
+    pool = [s for s in pool
+            if s and s not in script]
+    if not pool:
+        return []
+    # 前缀和：按顺序取，取到第 k 句的总字数
+    sums, total = [], 0
+    for s in pool:
+        total += len(s)
+        sums.append(total)
+    prefer_under = (eff_speed - 0.7) > (1.5 - eff_speed)
+    if prefer_under:
+        # 取总字数最接近、但不超过缺口的前缀；一句都不够就取最少的一句
+        best = None
+        for i, t in enumerate(sums):
+            if t <= needed_chars:
+                best = i
+        if best is None:
+            return pool[:1]
+        return pool[:best + 1]
+    best = None
+    for i, t in enumerate(sums):
+        if t >= needed_chars:
+            best = i
+            break
+    if best is None:
+        return pool
+    return pool[:best + 1]
+
+
+def insert_before_last(script, sentences):
+    """把补的句子插到文案最后一句（收尾号召）之前，保持收尾在最后。"""
+    parts = [p for p in re.split(r"(?<=[。！？])", script) if p]
+    if len(parts) <= 1:
+        return script + "".join(sentences)
+    return "".join(parts[:-1] + sentences + parts[-1:])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--shop", required=True)
@@ -1163,21 +1314,101 @@ def main():
     script, titles = write_script_and_titles(
         a.shop, a.need, a.industry, a.price, a.address, a.duration)
     print("口播文案：", script, flush=True)
-    print(f"目标时长 {a.duration}s，文案 {len(script)} 字，"
-          f"按正常语速约 {len(script) / 4.5:.0f}s（语速 {a.speed} 会再缩放）",
-          flush=True)
+    target = a.duration
+    print(f"目标时长 {target}s，文案 {len(script)} 字，成片时长按档位保证"
+          f"（±2 秒，不够就扩写/调语速重配）", flush=True)
     with open(os.path.join(a.workdir, "titles.json"), "w",
               encoding="utf-8") as f:
         json.dump({"titles": titles}, f, ensure_ascii=False)
     print("发布标题：", " | ".join(titles), flush=True)
 
+    # 字幕样式先定：TTS 写字幕时就要按样式限长（单行），不要事后硬截。
+    used_style = resolve_sub_style(a.sub_style)
+    st = SUB_STYLES[used_style]
+    with open(os.path.join(a.workdir, "sub_style.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"requested": a.sub_style, "used": used_style,
+                   "label": SUB_STYLES[used_style]["label"]},
+                  f, ensure_ascii=False)
+    print(f"字幕样式：{SUB_STYLES[used_style]['label']}（{used_style}）",
+          flush=True)
+
+    def _do_tts(text, speed):
+        return tts(text, a.voice, speed, a.workdir,
+                   word_subs=a.word_subs, max_chars=st["max_chars"])
+
     try:
-        wav, sub, dur, tts_info = tts(script, a.voice, a.speed, a.workdir,
-                                      word_subs=a.word_subs)
+        wav, sub, dur, tts_info = _do_tts(script, a.speed)
     except Exception as e:
         # 配音失败不继续合成：宁可明确报错，也不出无声成片。
         sys.exit(f"配音失败，无法生成带声音的成片：{e}")
-    # 把“实际用的哪个音色、有没有回退”写进 workdir，供网页端在结果页明示。
+    # ---- 成片时长强制达标（目标 ±2 秒）：配音实测时长说了算，
+    # 文案字数只是估算。重试：扩写一次、调语速最多两轮
+    #（先按比例算，再直接推到 0.7/1.5 上下限兜底）。
+    eff_speed = a.speed
+    dur_note = ""
+    expanded = False
+    if dur < target - 2:
+        # 1) 扩写文案再重配一次：按实测语速算缺口字数，补没用过的卖点句。
+        cps = len(script) / dur if dur > 0 else 4.5
+        need_chars = int((target - dur) * cps) + 10
+        extra = expansion_sentences(script, a.industry, need_chars,
+                                    eff_speed)
+        if extra:
+            expanded = True
+            script = insert_before_last(script, extra)
+            print(f"配音 {dur:.1f}s 比目标 {target}s 短，扩写文案补"
+                  f" {sum(len(s) for s in extra)} 字再配一次", flush=True)
+            print("扩写后文案：", script, flush=True)
+            try:
+                wav, sub, dur, tts_info = _do_tts(script, eff_speed)
+            except Exception as e:
+                sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+    # 2) 调语速重配：最多两轮——先按比例算一次，仍不够就直接推到
+    # 上下限兜底（Piper 语速缩放不是线性的，按比例算一次往往不够）。
+    for round_no in range(2):
+        if dur < target - 2 and eff_speed > 0.7:
+            ns = (max(0.7, eff_speed * dur / target) if round_no == 0
+                  else 0.7)
+            if ns >= eff_speed - 0.01:
+                break
+            eff_speed = ns
+            print(f"仍短（{dur:.1f}s），语速调到 {eff_speed:.2f} 再配一次",
+                  flush=True)
+            try:
+                wav, sub, dur, tts_info = _do_tts(script, eff_speed)
+            except Exception as e:
+                sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+        elif dur > target + 2 and eff_speed < 1.5:
+            ns = (min(1.5, eff_speed * dur / target) if round_no == 0
+                  else 1.5)
+            if ns <= eff_speed + 0.01:
+                break
+            eff_speed = ns
+            print(f"配音 {dur:.1f}s 比目标 {target}s 长，语速调到"
+                  f" {eff_speed:.2f} 再配一次", flush=True)
+            try:
+                wav, sub, dur, tts_info = _do_tts(script, eff_speed)
+            except Exception as e:
+                sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+        else:
+            break
+    if abs(dur - target) > 2:
+        reasons = []
+        if dur < target:
+            if eff_speed <= 0.7:
+                reasons.append("语速已到 0.7 下限")
+            if not expanded:
+                reasons.append("文案补无可补")
+        else:
+            if eff_speed >= 1.5:
+                reasons.append("语速已到 1.5 上限")
+        dur_note = (f"已尽量贴合目标时长：实际 {dur:.1f} 秒"
+                    f"（目标 {target} 秒）"
+                    + (f"，{'、'.join(reasons)}" if reasons else ""))
+        print("提示：" + dur_note, flush=True)
+    # 把“实际用的哪个音色、有没有回退、时长贴合情况”写进 workdir，
+    # 供网页端在结果页明示。
     # （只靠日志里的“配音完成”一行，页面轮询是看不到回退的。）
     with open(os.path.join(a.workdir, "tts_info.json"), "w",
               encoding="utf-8") as f:
@@ -1189,17 +1420,13 @@ def main():
             "fallback_reason": tts_info.get("fallback_reason", ""),
             "fallback": (tts_info["backend"] == "piper"
                          and a.voice in EDGE_VOICES),
+            "target_duration": target,
+            "actual_duration": round(dur, 1),
+            "duration_note": dur_note,
+            "eff_speed": round(eff_speed, 2),
         }, f, ensure_ascii=False)
-    print(f"配音完成，时长 {dur:.1f}s（{tts_info['note']}）", flush=True)
-    # 字幕样式：auto 随机选一种，选中的写进 workdir 供网页端展示/记入历史。
-    used_style = resolve_sub_style(a.sub_style)
-    with open(os.path.join(a.workdir, "sub_style.json"), "w",
-              encoding="utf-8") as f:
-        json.dump({"requested": a.sub_style, "used": used_style,
-                   "label": SUB_STYLES[used_style]["label"]},
-                  f, ensure_ascii=False)
-    print(f"字幕样式：{SUB_STYLES[used_style]['label']}（{used_style}）",
-          flush=True)
+    print(f"配音完成，时长 {dur:.1f}s（目标 {target}s，"
+          f"{tts_info['note']}）", flush=True)
     # 句子边界（字幕行起止时间）：自动剪辑按句子切镜头。
     sentences = [(s, e) for (s, e, _t) in sub_line_times(sub)]
     bgm = pick_bgm(a.bgm, dur, a.workdir)

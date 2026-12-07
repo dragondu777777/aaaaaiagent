@@ -410,9 +410,12 @@ def run_job(jid, params, img_dir, out_path, workdir):
                         sub_style = json.load(f)
                 except Exception:
                     sub_style = {}
+            # 时长贴合不上的说明（扩写+调语速都兜不住时管线会写明原因）。
+            dur_note = tts_info.get("duration_note", "")
             set_job(jid, status="done", progress=100, message="生成完成",
                     titles=titles, tts=tts_info, tts_warn=tts_warn,
-                    actual_duration=actual_dur, sub_style=sub_style)
+                    actual_duration=actual_dur, sub_style=sub_style,
+                    duration_note=dur_note)
         else:
             set_job(jid, status="error", progress=0,
                     message="生成失败，请重试",
