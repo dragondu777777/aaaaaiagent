@@ -33,6 +33,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 W, H = 720, 1280
@@ -853,9 +854,10 @@ def cosyvoice_clone_voice(audio_path, name, workdir):
     body = {"model": "voice-enrollment",
             "input": {"action": "create_voice",
                       "target_model": COSY_MODEL,
-                      # prefix 只能是英文字母和数字（阿里云接口校验），
-                      # 不能用中文名字；显示名存在本地 voices.json 里，不受影响。
-                      "prefix": "clone%d" % int(time.time()),
+                      # prefix 只能是英文字母和数字，且不超过 10 个字符
+                      # （阿里云接口校验），不能用中文名字；显示名存在本地
+                      # voices.json 里，不受影响。
+                      "prefix": "v" + uuid.uuid4().hex[:8],
                       "audio": data_uri}}
     resp = requests.post(url, headers=headers, json=body, timeout=120)
     if resp.status_code != 200:
