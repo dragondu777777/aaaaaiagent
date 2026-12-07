@@ -329,6 +329,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--industry", params["industry"], "--price", params["price"],
            "--address", params["address"], "--voice", params["voice"],
            "--speed", str(params["speed"]), "--bgm", params["bgm"],
+           "--duration", str(params.get("duration", 30)),
            "--word-subs", params.get("word_subs", "auto"),
            "--images", img_dir, "--out", out_path, "--workdir", workdir]
     log_path = os.path.join(os.path.dirname(out_path), "run.log")
@@ -386,8 +387,21 @@ def run_job(jid, params, img_dir, out_path, workdir):
                             f"已用{actual_name}代替"
                             + (f"（{reason}）" if reason else "。")
                             + "想用原音色可稍后重试，或检查网络。")
+            # 实际成片时长（ffprobe 探出片，失败则不写，前端只显示目标时长）。
+            actual_dur = None
+            try:
+                fp = _ffprobe()
+                if fp:
+                    r = subprocess.run(
+                        [fp, "-v", "quiet", "-show_entries",
+                         "format=duration", "-of", "csv=p=0", out_path],
+                        capture_output=True, text=True, timeout=15)
+                    actual_dur = round(float((r.stdout or "0").strip() or 0), 1)
+            except Exception:  # noqa
+                actual_dur = None
             set_job(jid, status="done", progress=100, message="生成完成",
-                    titles=titles, tts=tts_info, tts_warn=tts_warn)
+                    titles=titles, tts=tts_info, tts_warn=tts_warn,
+                    actual_duration=actual_dur)
         else:
             set_job(jid, status="error", progress=0,
                     message="生成失败，请重试",
@@ -670,6 +684,13 @@ class Handler(BaseHTTPRequestHandler):
             params["speed"] = min(max(float(f("speed", "1.0")), 0.7), 1.5)
         except ValueError:
             params["speed"] = 1.0
+        # 成片时长：只接受 20/30/45/60 四档，非法值回退 30 秒。
+        try:
+            params["duration"] = int(f("duration", "30"))
+        except ValueError:
+            params["duration"] = 30
+        if params["duration"] not in (20, 30, 45, 60):
+            params["duration"] = 30
         if params["industry"] not in INDUSTRIES:
             params["industry"] = "餐饮"
         if params["voice"] not in ALL_VOICES:

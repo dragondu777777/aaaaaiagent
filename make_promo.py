@@ -20,8 +20,10 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +71,39 @@ def _find_espeak_data():
 
 ESPEAK_DATA_DIR = _find_espeak_data()
 if ESPEAK_DATA_DIR:
+    # 根治中文路径：Windows 上 espeak-ng 读不懂含中文的路径，会报
+    # "Illegal byte sequence"（华燕失败、自检第 3/4 步挂掉的根因，和 v1
+    # 文件夹改英文名才好用是同一个毛病）。路径含非 ASCII 字符时，把整份
+    # espeak-ng-data 复制到系统临时目录下的纯英文目录再用；复制失败就
+    # 回落到原路径，不让这个优化本身把配音弄坏。
+    try:
+        ESPEAK_DATA_DIR.encode("ascii")
+    except UnicodeEncodeError:
+        _ascii_dir = os.path.join(
+            tempfile.gettempdir(), "promo-video-espeak-data")
+        _src_phontab = os.path.join(ESPEAK_DATA_DIR, "phontab")
+        _dst_phontab = os.path.join(_ascii_dir, "phontab")
+        _need_copy = True
+        try:
+            if (os.path.isfile(_dst_phontab)
+                    and os.path.getsize(_dst_phontab)
+                    == os.path.getsize(_src_phontab)):
+                _need_copy = False
+        except OSError:
+            _need_copy = True
+        if _need_copy:
+            try:
+                shutil.rmtree(_ascii_dir, ignore_errors=True)
+                shutil.copytree(ESPEAK_DATA_DIR, _ascii_dir)
+            except Exception as e:
+                print(f"espeak 数据复制到纯英文目录失败，仍用原路径：{e}",
+                      flush=True)
+                _ascii_dir = None
+        if _ascii_dir and os.path.isfile(_dst_phontab):
+            print(f"espeak 数据路径含中文，已复制到纯英文目录：{_ascii_dir}",
+                  flush=True)
+            ESPEAK_DATA_DIR = _ascii_dir
+if ESPEAK_DATA_DIR:
     os.environ["ESPEAK_DATA_PATH"] = ESPEAK_DATA_DIR
 
 
@@ -96,6 +131,11 @@ INDUSTRIES = {
         "points": "菜品都是现点现做，端上桌还冒着热气，分量给得实在，"
                   "店里收拾得干干净净，服务员手脚也麻利。",
         "cta": "附近上班上学的，中午过来吃一顿正合适。想吃口热乎的，赶紧码住！",
+        "short_cta": "想吃口热乎的，赶紧码住！",
+        "extra": ["招牌菜都是当天备料，现点现做，味道一直很稳。",
+                  "店里座位宽敞，带孩子来吃也方便，服务员随叫随到。",
+                  "后厨干净透明，食材当天进当天用，吃着放心。"],
+        "scene": "中午饭点人多的时候，提前打个电话订位，到了就能直接坐下吃。",
         "titles": ["{shop}，我替你们先探过了", "这家{shop}，吃过一次就惦记",
                    "{shop}探店实拍，不吹不黑"],
     },
@@ -105,6 +145,11 @@ INDUSTRIES = {
         "points": "店里收拾得干干净净，师傅下手稳当，不推销、不办卡，剪完还给修鬓角。",
         "cta": "附近上班上学的，午休过来一趟就搞定，不用排队等半天。"
                "想换个利落发型的，赶紧码住，别等头发长得没型了才想起来！",
+        "short_cta": "想换个利落发型的，赶紧码住！",
+        "extra": ["师傅剪之前会先问你想要什么效果，沟通好了再下剪刀。",
+                  "店里工具都是一人一换，消毒到位，坐着也安心。",
+                  "剪完还会教你平时自己打理，回家也能保持造型。"],
+        "scene": "周末人多的时候，可以先约个时间，到了不用排队等。",
         "titles": ["{shop}，剪完直接换了个人", "这家{shop}，不推销不办卡",
                    "{shop}探店实拍，手艺在线"],
     },
@@ -114,6 +159,11 @@ INDUSTRIES = {
         "points": "款式都是店主亲自挑的，上身效果实拍不修图，面料摸着舒服，"
                   "尺码齐全，店里还能随便试穿。",
         "cta": "想给自己添件新衣服的，路过进来试试，上身好看再买，不买也没人催你！",
+        "short_cta": "路过进来试试，上身好看再买！",
+        "extra": ["新款上得勤，每次来都能看到不一样的款式。",
+                  "店里灯光和镜子都调得很好，试穿效果一看就知道。",
+                  "价格标得清清楚楚，不用开口问价，逛着不尴尬。"],
+        "scene": "换季上新的时候来逛，最容易挑到合身又划算的款。",
         "titles": ["{shop}上新了，实拍上身图", "这家{shop}，试穿随便试",
                    "{shop}探店，款式都挺能打"],
     },
@@ -123,6 +173,11 @@ INDUSTRIES = {
         "points": "品类齐全，瓷砖地板卫浴都有现货，价格标得明明白白，"
                   "老板懂行，选材搭配都会给你实在建议。",
         "cta": "家里正装修的，过来一趟把材料一次看齐，省得满城跑。赶紧码住！",
+        "short_cta": "过来一趟把材料一次看齐，赶紧码住！",
+        "extra": ["大件也能送货上门，师傅还会帮忙核对尺寸。",
+                  "店里样品齐全，颜色花纹都能当场对比着挑。",
+                  "付款方式灵活，能先付定金，货到齐了再结尾款。"],
+        "scene": "拿着户型图过来，老板能直接帮你算出大概要多少料。",
         "titles": ["{shop}，装修材料一次看齐", "这家{shop}，价格标得明明白白",
                    "{shop}探店实拍，装修的来看看"],
     },
@@ -132,6 +187,11 @@ INDUSTRIES = {
         "points": "师傅经验老道，小毛病当场就能看，维修保养都先报价再动手，"
                   "旧件换下来会给你看，不花冤枉钱。",
         "cta": "车该保养的、开着有异响的，开过来让师傅瞅一眼，心里踏实。赶紧码住！",
+        "short_cta": "开过来让师傅瞅一眼，心里踏实！",
+        "extra": ["保养换件都有记录，下次来直接能查到。",
+                  "工位干净整洁，修车过程全程能看到，不用干等着。",
+                  "换下来的旧件都会拿给你看，花了多少钱一目了然。"],
+        "scene": "早上送过来，下班前就能取车，不耽误第二天用车。",
         "titles": ["{shop}，先报价再动手", "这家{shop}，修车不花冤枉钱",
                    "{shop}探店实拍，师傅手艺稳"],
     },
@@ -171,6 +231,21 @@ BGM_STYLES = {
     "lively": "动感",
 }
 
+# 成片时长（秒）→ 口播文案目标字数：中文口播正常语速约 4.5 字/秒。
+DURATIONS = (20, 30, 45, 60)
+DURATION_WORDS = {20: 90, 30: 135, 45: 200, 60: 270}
+
+
+def duration_words(duration):
+    """目标时长对应的文案字数（4.5 字/秒，非法值回退 30 秒档）。"""
+    try:
+        d = int(duration)
+    except Exception:
+        d = 30
+    if d not in DURATIONS:
+        d = 30
+    return DURATION_WORDS[d]
+
 
 def load_config():
     cfg = {}
@@ -185,18 +260,42 @@ def load_config():
     return key.strip()
 
 
-def template_script(shop, need, industry, price, address):
+def template_script(shop, need, industry, price, address, duration=30):
+    """行业模板文案，按目标时长分档组装（4.5 字/秒估算）：
+    20s：钩子+需求+价格+短收尾；30s：再加核心卖点；
+    45s：再加地址+2 句补充卖点+完整收尾；60s：再加第 3 句补充卖点+场景句。
+    只用商家给的真实信息，不编价格/优惠/地址。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
-    parts = [f"家人们，这家{shop}，我替你们先探过了。"]
-    if need:
-        parts.append(need.rstrip("。") + "。")
-    parts.append(ind["points"])
-    if price:
-        parts.append(f"价格给大家说清楚：{price}，明码标价，不玩虚的。")
-    if address:
-        parts.append(f"位置就在{address}，导航搜店名直接到。")
-    parts.append(ind["cta"])
-    return "".join(parts)
+    try:
+        d = int(duration)
+    except Exception:
+        d = 30
+    if d not in DURATIONS:
+        d = 30
+    hook = f"家人们，这家{shop}，我替你们先探过了。"
+    need_s = need.rstrip("。") + "。" if need else ""
+    price_s = f"价格给大家说清楚：{price}，明码标价，不玩虚的。" if price else ""
+    addr_s = f"位置就在{address}，导航搜店名直接到。" if address else ""
+    extras = ind.get("extra", [])
+    short_cta = ind.get("short_cta", ind["cta"])
+    if d <= 20:
+        parts = [hook, need_s, price_s, short_cta]
+    elif d <= 30:
+        parts = [hook, need_s, ind["points"], price_s, addr_s, short_cta]
+    elif d <= 45:
+        parts = [hook, need_s, ind["points"], price_s, addr_s,
+                 extras[0] if len(extras) > 0 else "",
+                 extras[1] if len(extras) > 1 else "", ind["cta"]]
+    else:
+        parts = [hook, need_s, ind["points"], price_s, addr_s] \
+            + list(extras[:3]) + [ind.get("scene", ""),
+                                  "认准我们家招牌，路过一眼就能看到。",
+                                  ind["cta"]]
+    script = "".join(p for p in parts if p)
+    target = duration_words(d)
+    print(f"模板文案 {len(script)} 字，目标约 {target} 字（{d}s）",
+          flush=True)
+    return script
 
 
 def template_titles(shop, industry):
@@ -204,8 +303,27 @@ def template_titles(shop, industry):
     return [t.format(shop=shop) for t in ind["titles"]]
 
 
-def llm_script_and_titles(key, shop, need, industry, price, address):
-    """调 DeepSeek（OpenAI 兼容接口）生成文案+标题，失败返回 None 走模板。"""
+def llm_script_and_titles(key, shop, need, industry, price, address,
+                          duration=30):
+    """调 DeepSeek（OpenAI 兼容接口）生成文案+标题，失败返回 None 走模板。
+    字数按目标时长动态算（4.5 字/秒）：20s≈90 字、30s≈135 字、
+    45s≈200 字、60s≈270 字；短版只保留钩子+核心卖点+行动号召，
+    长版多加 1–2 个卖点细节/场景描述。"""
+    try:
+        d = int(duration)
+    except Exception:
+        d = 30
+    if d not in DURATIONS:
+        d = 30
+    target = duration_words(d)
+    if d <= 20:
+        structure = "钩子→核心卖点→行动号召，只写最关键的一两个卖点"
+    elif d <= 30:
+        structure = "钩子→卖点→价格→行动号召"
+    elif d <= 45:
+        structure = "钩子→卖点→价格→行动号召，再加一个卖点细节或场景描述"
+    else:
+        structure = "钩子→卖点→价格→行动号召，再加 1–2 个卖点细节和场景描述"
     facts = [f"店名：{shop}", f"行业：{industry}", f"商家需求：{need}"]
     if price:
         facts.append(f"价格/优惠：{price}")
@@ -213,7 +331,8 @@ def llm_script_and_titles(key, shop, need, industry, price, address):
         facts.append(f"地址：{address}")
     prompt = (
         "你是一个本地探店短视频口播文案写手。根据下面商家提供的真实信息，"
-        "写一段约250字的口播文案，结构：钩子→卖点→价格→行动号召。"
+        f"写一段约{target}字的口播文案（控制在 {target - 15}–{target + 15} 字之间），"
+        f"结构：{structure}。"
         "硬性要求：只能使用下面给出的信息，禁止编造价格、优惠、地址、"
         "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。\n\n"
         + "\n".join(facts)
@@ -238,15 +357,24 @@ def llm_script_and_titles(key, shop, need, industry, price, address):
     titles = [t.strip() for t in obj.get("titles", []) if t.strip()][:3]
     if not script:
         raise ValueError("LLM 返回空文案")
+    # 字数偏差只记日志提示，不强制截断（截断会断句）。
+    target = duration_words(d)
+    dev = abs(len(script) - target) / target
+    print(f"大模型文案 {len(script)} 字，目标约 {target} 字（{d}s）",
+          flush=True)
+    if dev > 0.25:
+        print(f"提示：文案字数与目标时长偏差 {dev:.0%}，"
+              "成片时长会比选的档位偏长/偏短", flush=True)
     return script, titles
 
 
-def write_script_and_titles(shop, need, industry, price, address):
+def write_script_and_titles(shop, need, industry, price, address,
+                            duration=30):
     key = load_config()
     if key:
         try:
             script, titles = llm_script_and_titles(
-                key, shop, need, industry, price, address)
+                key, shop, need, industry, price, address, duration)
             print("文案来源：大模型（DeepSeek）", flush=True)
             if len(titles) < 3:
                 titles = (titles + template_titles(shop, industry))[:3]
@@ -255,7 +383,7 @@ def write_script_and_titles(shop, need, industry, price, address):
             print(f"大模型文案失败（{e}），回退行业模板", flush=True)
     else:
         print("文案来源：行业模板（未配 DeepSeek key）", flush=True)
-    return (template_script(shop, need, industry, price, address),
+    return (template_script(shop, need, industry, price, address, duration),
             template_titles(shop, industry))
 
 
@@ -712,6 +840,9 @@ def main():
     ap.add_argument("--address", default="")
     ap.add_argument("--voice", default="huayan")
     ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--duration", type=int, default=30,
+                    choices=list(DURATIONS),
+                    help="目标成片时长（秒）：20/30/45/60，文案字数按 4.5 字/秒算")
     ap.add_argument("--bgm", default="light")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", default="成片.mp4")
@@ -735,8 +866,11 @@ def main():
         sys.exit("素材文件夹里没有图片或视频")
 
     script, titles = write_script_and_titles(
-        a.shop, a.need, a.industry, a.price, a.address)
+        a.shop, a.need, a.industry, a.price, a.address, a.duration)
     print("口播文案：", script, flush=True)
+    print(f"目标时长 {a.duration}s，文案 {len(script)} 字，"
+          f"按正常语速约 {len(script) / 4.5:.0f}s（语速 {a.speed} 会再缩放）",
+          flush=True)
     with open(os.path.join(a.workdir, "titles.json"), "w",
               encoding="utf-8") as f:
         json.dump({"titles": titles}, f, ensure_ascii=False)
