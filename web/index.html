@@ -288,10 +288,30 @@
   .tab{background:none;border:0;cursor:pointer;font-family:inherit;color:var(--faint);
         display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;padding:3px 0}
   .tab.on{color:var(--brand);font-weight:700}
+
+  /* ---------- 多视图 ---------- */
+  .view{display:none}
+  .view.on{display:block}
+  .view-head{display:flex;align-items:center;gap:10px;margin:16px 2px 12px}
+  .view-head .back{width:34px;height:34px;border-radius:50%;border:0;background:var(--card);
+        color:var(--ink);cursor:pointer;display:flex;align-items:center;justify-content:center;
+        box-shadow:var(--shadow);flex:none}
+  .view-head .t{font-size:19px;font-weight:800}
+  .view-head .s{font-size:12px;color:var(--faint)}
+  .cur-voice{margin-top:14px;background:var(--brand-soft);border-radius:12px;padding:11px 13px;
+        font-size:13.5px;color:var(--brand);font-weight:600;line-height:1.6}
+  .media-note{display:flex;align-items:center;gap:8px;background:var(--brand-soft);
+        border-radius:12px;padding:10px 13px;font-size:13px;color:var(--brand);font-weight:600;
+        margin-bottom:12px;cursor:pointer;border:0;width:100%;text-align:left;font-family:inherit}
+  .my-line{display:flex;align-items:center;gap:10px;padding:13px 2px;border-bottom:1px solid #f2f3f5;font-size:14.5px}
+  .my-line .k{color:var(--sub)}
+  .my-line .v{margin-left:auto;font-weight:600;text-align:right}
 </style>
 </head>
 <body id="top">
 
+<div class="wrap">
+  <section class="view on" id="view-home">
 <!-- ============ Hero ============ -->
 <div class="hero">
   <div class="hero-top">
@@ -323,37 +343,33 @@
   </div>
   <div class="feats"><span>AI 口播文案</span><span>真人感配音</span><span>自动字幕</span><span>背景音乐</span><span>价格条</span></div>
 </div>
-
-<div class="wrap">
-
   <!-- ============ 4 个入口 ============ -->
   <div class="entries">
-    <button type="button" class="entry" data-goto="archiveCard">
+    <button type="button" class="entry" data-view="archive">
       <span class="cir" style="background:linear-gradient(135deg,#5b6cff,#8b5cf6)">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Z"/><path d="M9 12h6M9 15.5h4"/></svg>
       </span>
       <span class="nm">档案库</span><div class="ds">店铺信息</div>
     </button>
-    <button type="button" class="entry" data-goto="templatesCard">
+    <button type="button" class="entry" data-view="templates">
       <span class="cir" style="background:linear-gradient(135deg,#f59e0b,#f97316)">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21"/></svg>
       </span>
       <span class="nm">模板库</span><div class="ds">行业模板</div>
     </button>
-    <button type="button" class="entry" data-goto="voiceCard">
+    <button type="button" class="entry" data-view="voice">
       <span class="cir" style="background:linear-gradient(135deg,#06b6d4,#3b82f6)">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 4V6L7 10H4Z"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/></svg>
       </span>
       <span class="nm">声音库</span><div class="ds">9 种配音</div>
     </button>
-    <button type="button" class="entry" data-goto="uploadCard">
+    <button type="button" class="entry" data-view="media">
       <span class="cir" style="background:linear-gradient(135deg,#10b981,#34d399)">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 4.5-4.5 3 3L16 11l4 4"/></svg>
       </span>
       <span class="nm">素材库</span><div class="ds">照片视频</div>
     </button>
   </div>
-
   <!-- ============ 爆款横条 ============ -->
   <button type="button" class="hotbar" id="hotbar">
     <span class="flame">
@@ -365,10 +381,9 @@
     </span>
     <span class="arr"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
   </button>
-
   <!-- ============ 双功能卡 ============ -->
   <div class="func2">
-    <button type="button" class="func" data-goto="uploadCard">
+    <button type="button" class="func" data-view="media">
       <span class="fic" style="background:linear-gradient(135deg,#5b6cff,#8b5cf6)">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>
       </span>
@@ -376,7 +391,7 @@
       <div class="t2">上传照片视频就开剪</div>
       <div class="go2">立即生成 &gt;</div>
     </button>
-    <button type="button" class="func" data-goto="templatesCard">
+    <button type="button" class="func" data-view="templates">
       <span class="fic" style="background:linear-gradient(135deg,#f59e0b,#f97316)">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
       </span>
@@ -385,21 +400,52 @@
       <div class="go2">去挑模板 &gt;</div>
     </button>
   </div>
-
   <!-- ============ 行业模板 ============ -->
-  <div id="templatesCard">
+  <div id="templatesCardHome">
     <div class="sec-head"><span class="t">热门模板</span><span class="s">点一个就套上</span></div>
-    <div class="tpl-grid" id="tplGrid"></div>
+    <div class="tpl-grid tplGrid"></div>
   </div>
-
   <!-- ============ 写文案 ============ -->
   <div>
     <div class="sec-head"><span class="t">写文案</span><span class="s">点一下，提示就填进需求框</span></div>
     <div class="chips" id="chips"></div>
   </div>
+  <div class="foot">素材与成片只保存在本机，不上传云端<br>在线音色（Edge）需要联网；离线音色本机直接生成<br>生成一条约 1 分钟，请勿关闭生成窗口</div>  </section>
+  <section class="view" id="view-archive">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">档案库</span><span class="s">店铺信息填一次，生成自动保存</span>
+  </div>
+    <div class="card" id="shopCard">
+      <div class="step"><span class="n">2</span><span class="t">店铺信息</span>
+        <span class="hint">填一次自动记住 · 生成时自动保存</span></div>
 
-  <!-- ============ 主流程 ============ -->
-  <div id="form">
+      <div class="mt"><div class="lbl">店名</div>
+      <input type="text" id="shop" placeholder="例如：老王理发" maxlength="30"></div>
+      <div class="row mt">
+        <div><div class="lbl">价格 / 优惠（可选）</div>
+        <input type="text" id="price" placeholder="例如：剪发15元" maxlength="40"></div>
+        <div><div class="lbl">地址（可选）</div>
+        <input type="text" id="address" placeholder="例如：幸福小区门口" maxlength="40"></div>
+      </div>
+      <div class="mt"><div class="lbl">一句话需求</div>
+      <textarea id="need" placeholder="例如：新店开业，老师傅手艺好，不推销不办卡" maxlength="120"></textarea></div>
+    </div>
+  <!-- ============ 档案库 ============ -->
+  <div class="card" id="archiveCard" style="margin-top:12px">
+    <div class="step"><span class="n">▤</span><span class="t">门店档案</span>
+      <span class="hint" id="archCount"></span></div>
+    <div id="archiveList"></div>
+    <button class="add-arch" id="addArch" type="button">+ 新增门店档案</button>
+  </div>
+  </section>
+  <section class="view" id="view-media">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">素材库</span><span class="s">上传素材，生成宣传片</span>
+  </div>
+    <button type="button" class="media-note" id="curVoiceNote"></button>
+    <div id="mediaForm">
     <div class="card" id="uploadCard">
       <div class="step"><span class="n">1</span><span class="t">上传素材</span>
         <span class="hint" id="count">选 3–8 个</span></div>
@@ -412,45 +458,17 @@
       <input type="file" id="files" accept="image/*,video/*" multiple class="hidden">
       <div class="thumbs" id="thumbs"></div>
     </div>
-
-    <div class="card" id="shopCard">
-      <div class="step"><span class="n">2</span><span class="t">店铺信息</span>
-        <span class="hint">填一次自动记住</span></div>
+    <div class="card" id="industryCard">
+      <div class="step"><span class="n">2</span><span class="t">选择行业</span>
+        <span class="hint">点模板卡也能选</span></div>
       <div class="lbl">选择行业</div>
-      <div class="inds" id="industries"></div>
-      <div class="mt"><div class="lbl">店名</div>
-      <input type="text" id="shop" placeholder="例如：老王理发" maxlength="30"></div>
-      <div class="row mt">
-        <div><div class="lbl">价格 / 优惠（可选）</div>
-        <input type="text" id="price" placeholder="例如：剪发15元" maxlength="40"></div>
-        <div><div class="lbl">地址（可选）</div>
-        <input type="text" id="address" placeholder="例如：幸福小区门口" maxlength="40"></div>
-      </div>
-      <div class="mt"><div class="lbl">一句话需求</div>
-      <textarea id="need" placeholder="例如：新店开业，老师傅手艺好，不推销不办卡" maxlength="120"></textarea></div>
-    </div>
-
-    <div class="card" id="voiceCard">
-      <div class="step"><span class="n">3</span><span class="t">配音和音乐</span>
-        <span class="hint">点播放可试听</span></div>
-      <div class="lbl">选择音色</div>
-      <div class="lbl" style="color:var(--faint);font-size:12px">离线音色 · 本机生成</div>
-      <div class="voices" id="voices"></div>
-      <div class="lbl mt" style="color:var(--faint);font-size:12px">在线音色（Edge）· 需联网，音色更多</div>
-      <div class="voices" id="edgeVoices"></div>
+      <div class="inds" id="industries"></div>    </div>
+    <div class="card" id="settingsCard">
+      <div class="step"><span class="n">4</span><span class="t">音乐和字幕</span></div>
       <div class="mt"><label style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub)">
         <input type="checkbox" id="wordSubs" checked style="width:17px;height:17px;accent-color:var(--brand)">
-        逐词字幕（字跟着声音一个一个变亮；在线音色效果最好）</label></div>
-      <div class="mt"><div class="lbl">语速</div>
-        <div class="seg" id="speedSeg">
-          <button type="button" data-v="0.9">稍慢</button>
-          <button type="button" data-v="1.0" class="on">正常</button>
-          <button type="button" data-v="1.1">稍快</button>
-          <button type="button" data-v="1.2">快</button>
-        </div></div>
-      <div class="mt"><div class="lbl">背景音乐</div>
-      <div class="bgms" id="bgms"></div></div>
-    </div>
+        逐词字幕（字跟着声音一个一个变亮；在线音色效果最好）</label></div>      <div class="mt"><div class="lbl">背景音乐</div>
+      <div class="bgms" id="bgms"></div></div>    </div>
 
     <button class="go" id="go">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.9L12 16.5l-1.9-5.6L4.5 9l5.6-1.4L12 2Zm7 11 .9 2.6L22.5 17l-2.6.9L19 20.5l-.9-2.6L15.5 17l2.6-1.4L19 13ZM5 15l.7 2L7.7 17.7 5.7 18.4 5 20.4l-.7-2-2-.7 2-.7L5 15Z"/></svg>
@@ -458,31 +476,20 @@
     </button>
 
     <div class="err hidden" id="err"></div>
-    <pre class="detail hidden" id="errDetail"></pre>
-  </div>
-
-  <!-- ============ 档案库 ============ -->
-  <div class="card" id="archiveCard" style="margin-top:12px">
-    <div class="step"><span class="n">▤</span><span class="t">门店档案</span>
-      <span class="hint" id="archCount"></span></div>
-    <div id="archiveList"></div>
-    <button class="add-arch" id="addArch" type="button">+ 新增门店档案</button>
-  </div>
-
-  <div class="card hidden" id="progressCard">
+    <pre class="detail hidden" id="errDetail"></pre>    </div>
+  <div class="card hidden progressCard">
     <div class="step"><span class="n">…</span><span class="t">正在生成</span></div>
-    <div class="stages" id="stages">
+    <div class="stages">
       <div class="stage" data-s="0"><div class="dot"></div><div class="sn">写文案</div></div>
       <div class="stage" data-s="1"><div class="dot"></div><div class="sn">配音</div></div>
       <div class="stage" data-s="2"><div class="dot"></div><div class="sn">合成画面</div></div>
       <div class="stage" data-s="3"><div class="dot"></div><div class="sn">完成</div></div>
     </div>
-    <div class="bar"><i id="barFill"></i></div>
-    <div class="pct"><span id="pctNum">0</span><small> %</small></div>
-    <div class="progmsg" id="progMsg">排队中…</div>
+    <div class="bar"><i class="barFill"></i></div>
+    <div class="pct"><span class="pctNum">0</span><small> %</small></div>
+    <div class="progmsg progMsg">排队中…</div>
   </div>
-
-  <div class="card hidden" id="resultCard">
+  <div class="card hidden resultCard">
     <div class="step"><span class="n">✓</span><span class="t">成片好了</span>
       <span class="hint">9:16 竖屏</span></div>
     <div class="warn hidden" id="ttsWarn"></div>
@@ -495,31 +502,82 @@
     <div id="titles"></div></div>
     <span class="again" id="again">再做一条</span>
   </div>
-
-  <div class="card hidden" id="historyCard">
+  <div class="card hidden historyCard">
     <div class="step"><span class="n">≡</span><span class="t">历史成片</span></div>
-    <div id="history"></div>
+    <div class="historyList"></div>
   </div>
+  </section>
+  <section class="view" id="view-voice">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">声音库</span><span class="s">9 种配音，点播放可试听</span>
+  </div>
+    <div class="card" id="voiceCard">
+      <div class="step"><span class="n">3</span><span class="t">配音和音乐</span>
+        <span class="hint">点播放可试听</span></div>
+      <div class="lbl">选择音色</div>
+      <div class="lbl" style="color:var(--faint);font-size:12px">离线音色 · 本机生成</div>
+      <div class="voices" id="voices"></div>
+      <div class="lbl mt" style="color:var(--faint);font-size:12px">在线音色（Edge）· 需联网，音色更多</div>
+      <div class="voices" id="edgeVoices"></div>
 
-  <div class="foot">素材与成片只保存在本机，不上传云端<br>在线音色（Edge）需要联网；离线音色本机直接生成<br>生成一条约 1 分钟，请勿关闭生成窗口</div>
+      <div class="mt"><div class="lbl">语速</div>
+        <div class="seg" id="speedSeg">
+          <button type="button" data-v="0.9">稍慢</button>
+          <button type="button" data-v="1.0" class="on">正常</button>
+          <button type="button" data-v="1.1">稍快</button>
+          <button type="button" data-v="1.2">快</button>
+        </div></div>
+
+    </div>
+
+      <div class="cur-voice" id="curVoiceLine"></div>
+  </section>
+  <section class="view" id="view-templates">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">模板库</span><span class="s">点一个就套上，自动跳到素材库</span>
+  </div>
+  <!-- ============ 行业模板 ============ -->
+  <div id="templatesCardLib">
+    <div class="sec-head"><span class="t">热门模板</span><span class="s">点一个就套上</span></div>
+    <div class="tpl-grid tplGrid"></div>
+  </div>
+  </section>
+  <section class="view" id="view-my">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">我的</span><span class="s">档案与历史成片</span>
+  </div>
+    <div class="card"><div class="step"><span class="n">≡</span><span class="t">我的信息</span></div><div id="myInfo"></div></div>
+  <div class="card hidden historyCard">
+    <div class="step"><span class="n">≡</span><span class="t">历史成片</span></div>
+    <div class="historyList"></div>
+  </div>
+  </section>
 </div>
+
 
 <!-- ============ 底部导航 ============ -->
 <div class="dock" id="dock">
   <div class="tabbar">
-    <button type="button" class="tab on" data-goto="top">
+    <button type="button" class="tab on" data-view="home">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
       首页
     </button>
-    <button type="button" class="tab" data-goto="archiveCard">
+    <button type="button" class="tab" data-view="archive">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Z"/></svg>
       档案
     </button>
-    <button type="button" class="tab" data-goto="historyCard">
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z"/></svg>
-      作品
+    <button type="button" class="tab" data-view="media">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 4.5-4.5 3 3L16 11l4 4"/></svg>
+      素材
     </button>
-    <button type="button" class="tab" data-goto="shopCard">
+    <button type="button" class="tab" data-view="voice">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 4V6L7 10H4Z"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/></svg>
+      声音
+    </button>
+    <button type="button" class="tab" data-view="my">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg>
       我的
     </button>
@@ -570,22 +628,29 @@ const CHIP_PROMPTS = [
   {nm: "爆款选题", c: "#ef4444", text: "花15块剪了个头，老板说我赚了"},
 ];
 
-function scrollToId(id) {
-  const el = id === "top" ? document.body : $(id);
-  if (!el) return;
-  if (id === "top") window.scrollTo({top: 0, behavior: "smooth"});
-  else el.scrollIntoView({behavior: "smooth", block: "start"});
+/* ---------- 多视图切换：状态全部保留在内存/DOM 里，切视图不丢已填内容 ---------- */
+let curView = "home";
+function showView(name) {
+  if (!$("view-" + name)) name = "home";
+  curView = name;
+  document.querySelectorAll(".view").forEach(v =>
+    v.classList.toggle("on", v.id === "view-" + name));
   document.querySelectorAll(".tab").forEach(t =>
-    t.classList.toggle("on", t.dataset.goto === id));
+    t.classList.toggle("on", t.dataset.view === name));
+  window.scrollTo({top: 0, behavior: "auto"});
+  if (name === "archive") renderArchive();
+  if (name === "my") renderMy();
+  if (name === "voice") updateVoiceLine();
+  if (name === "media") updateVoiceNote();
 }
-document.querySelectorAll("[data-goto]").forEach(el => {
-  el.addEventListener("click", () => scrollToId(el.dataset.goto));
+document.querySelectorAll("[data-view]").forEach(el => {
+  el.addEventListener("click", () => showView(el.dataset.view));
 });
-$("heroCta").onclick = () => { scrollToId("uploadCard"); setTimeout(() => $("files").click(), 450); };
-$("hotbar").onclick = () => scrollToId("templatesCard");
+$("heroCta").onclick = () => { showView("media"); setTimeout(() => $("files").click(), 450); };
+$("hotbar").onclick = () => showView("templates");
 
 function renderTemplates() {
-  $("tplGrid").innerHTML = TEMPLATES.map((t, i) => `
+  const html = TEMPLATES.map((t, i) => `
     <button type="button" class="tpl${i === TEMPLATES.length - 1 ? " wide" : ""}${t.ind === industry ? " on" : ""}" data-ind="${esc(t.ind)}">
       <span class="cover" style="background:${t.grad}">
         <span class="tag">${esc(t.tag)}</span><span class="use">${t.ind === industry ? "已选用" : "点我套用"}</span>
@@ -595,12 +660,13 @@ function renderTemplates() {
       <span class="body"><span class="t1">${esc(t.ind)} · ${esc(t.tag)}</span>
       <div class="t2">${esc(t.desc)}</div></span>
     </button>`).join("");
-  document.querySelectorAll("#tplGrid .tpl").forEach(c => {
+  document.querySelectorAll(".tplGrid").forEach(g => { g.innerHTML = html; });
+  document.querySelectorAll(".tplGrid .tpl").forEach(c => {
     c.onclick = () => {
       industry = c.dataset.ind;
       document.querySelectorAll("#industries .ind").forEach(x =>
         x.classList.toggle("on", x.dataset.i === industry));
-      document.querySelectorAll("#tplGrid .tpl").forEach(x => {
+      document.querySelectorAll(".tplGrid .tpl").forEach(x => {
         const on = x.dataset.ind === industry;
         x.classList.toggle("on", on);
         const u = x.querySelector(".use");
@@ -608,7 +674,7 @@ function renderTemplates() {
       });
       const t = TEMPLATES.find(x => x.ind === industry);
       if (t && !$("need").value.trim()) $("need").value = t.hint;
-      scrollToId("uploadCard");
+      showView("media");
     };
   });
 }
@@ -622,7 +688,7 @@ function renderChips() {
       document.querySelectorAll("#chips .chip").forEach(x => x.classList.remove("on"));
       b.classList.add("on");
       $("need").value = CHIP_PROMPTS[+b.dataset.i].text;
-      $("need").focus();
+      showView("media");
     };
   });
 }
@@ -631,7 +697,7 @@ function setIndustry(v) {
   industry = v;
   document.querySelectorAll("#industries .ind").forEach(x =>
     x.classList.toggle("on", x.dataset.i === industry));
-  document.querySelectorAll("#tplGrid .tpl").forEach(x => {
+  document.querySelectorAll(".tplGrid .tpl").forEach(x => {
     const on = x.dataset.ind === industry;
     x.classList.toggle("on", on);
     const u = x.querySelector(".use");
@@ -667,9 +733,9 @@ async function renderArchive() {
     $("shop").value = p.shop || ""; $("price").value = p.price || "";
     $("address").value = p.address || ""; $("need").value = p.need || "";
     if (p.industry) setIndustry(p.industry);
-    scrollToId("uploadCard");
+    showView("media");
   };
-  $("archEdit").onclick = () => { scrollToId("shopCard"); setTimeout(() => $("shop").focus(), 450); };
+  $("archEdit").onclick = () => { showView("archive"); setTimeout(() => $("shop").focus(), 450); };
   $("archDel").onclick = async () => {
     if (!confirm("确定删除这份门店档案吗？")) return;
     try {
@@ -681,7 +747,7 @@ async function renderArchive() {
     renderArchive();
   };
 }
-$("addArch").onclick = () => { scrollToId("shopCard"); setTimeout(() => $("shop").focus(), 450); };
+$("addArch").onclick = () => { showView("archive"); setTimeout(() => $("shop").focus(), 450); };
 
 async function init() {
   renderTemplates();
@@ -697,6 +763,7 @@ async function init() {
 
     const ventries = Object.entries(o.voices);
     const eentries = Object.entries(o.edge_voices || {});
+    voiceNames = Object.fromEntries([...ventries, ...eentries]);
     const allVoices = [...ventries, ...eentries];
     if (allVoices.length && !allVoices.some(([k]) => k === voice)) voice = allVoices[0][0];
     const renderVoices = (el, entries, offset) => {
@@ -720,6 +787,7 @@ async function init() {
         voice = c.dataset.v;
         document.querySelectorAll(".voice").forEach(x =>
           x.classList.toggle("on", x.dataset.v === voice));
+        updateVoiceLine();
       };
     });
     document.querySelectorAll(".voice .play").forEach(b => {
@@ -759,6 +827,32 @@ async function init() {
   } catch (e) {}
   renderDots();
   renderArchive();
+  loadHistory();
+  updateVoiceLine();
+}
+
+/* 当前选中音色：在声音库和素材库都显示，生成用的就是它 */
+let voiceNames = {};
+function voiceLabel(k) {
+  return voiceNames[k] || k;
+}
+function updateVoiceLine() {
+  const el = $("curVoiceLine");
+  if (el) el.textContent = "当前选中：" + voiceLabel(voice) + " · 生成时就用这个音色，点任意音色卡片可切换";
+  const note = $("curVoiceNote");
+  if (note) note.innerHTML = "当前配音：" + esc(voiceLabel(voice)) + "　<span style=\"font-weight:400;opacity:.8\">点这里去声音库换音色试听 &gt;</span>";
+}
+function updateVoiceNote() { updateVoiceLine(); }
+
+async function renderMy() {
+  let p = {};
+  try { p = await (await fetch("/api/profile")).json(); } catch (e) {}
+  $("myInfo").innerHTML = p.shop ? `
+    <div class="my-line"><span class="k">门店</span><span class="v">${esc(p.shop)}</span></div>
+    ${p.industry ? `<div class="my-line"><span class="k">行业</span><span class="v">${esc(p.industry)}</span></div>` : ""}
+    ${p.address ? `<div class="my-line"><span class="k">地址</span><span class="v">${esc(p.address)}</span></div>` : ""}
+    <div class="my-line"><span class="k">当前配音</span><span class="v">${esc(voiceLabel(voice))}</span></div>` :
+    `<div class="arch-empty">还没有门店档案<br>去档案库填一次，下次生成直接用</div>`;
   loadHistory();
 }
 
@@ -840,8 +934,8 @@ async function loadHistory() {
   try {
     const j = await (await fetch("/api/history")).json();
     if (!j.items || !j.items.length) return;
-    $("historyCard").classList.remove("hidden");
-    $("history").innerHTML = j.items.map(it => {
+    document.querySelectorAll(".historyCard").forEach(c => c.classList.remove("hidden"));
+    const h = j.items.map(it => {
       const d = new Date(it.created * 1000);
       const when = `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
       return `<div class="hist-item">
@@ -853,6 +947,7 @@ async function loadHistory() {
           <a href="/download/${esc(it.id)}" aria-label="下载"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg></a>
         </div></div>`;
     }).join("");
+    document.querySelectorAll(".historyList").forEach(el => { el.innerHTML = h; });
   } catch (e) {}
 }
 
@@ -877,7 +972,7 @@ function setStage(pct) {
   if (pct >= 100) act = 3;
   else if (pct >= 45) act = 2;
   else if (pct >= 15) act = 1;
-  document.querySelectorAll("#stages .stage").forEach(s => {
+  document.querySelectorAll(".stages .stage").forEach(s => {
     const i = +s.dataset.s;
     s.classList.toggle("done", i < act || pct >= 100);
     s.classList.toggle("act", i === act && pct < 100);
@@ -915,10 +1010,10 @@ $("go").onclick = async () => {
     id = j.id;
   } catch (e) { $("go").disabled = false; return showErr(e.message); }
 
-  $("form").classList.add("hidden");
-  $("dock").classList.add("hidden");
-  $("progressCard").classList.remove("hidden");
-  $("progressCard").scrollIntoView({behavior: "smooth", block: "center"});
+  $("mediaForm").classList.add("hidden");
+  document.querySelectorAll(".progressCard").forEach(c => c.classList.remove("hidden"));
+  showView("media");
+  document.querySelectorAll(".progressCard").forEach(c => c.scrollIntoView({behavior: "smooth", block: "center"}));
   setStage(0);
 
   const timer = setInterval(async () => {
@@ -926,16 +1021,16 @@ $("go").onclick = async () => {
       const r = await fetch("/api/status/" + id);
       const j = await r.json();
       const pct = j.progress || 0;
-      $("barFill").style.width = pct + "%";
-      $("pctNum").textContent = pct;
-      $("progMsg").textContent = j.message || "";
+      document.querySelector(".barFill").style.width = pct + "%";
+      document.querySelector(".pctNum").textContent = pct;
+      document.querySelector(".progMsg").textContent = j.message || "";
       setStage(pct);
       if (j.status === "done") {
         clearInterval(timer);
         setStage(100);
         setTimeout(() => {
-          $("progressCard").classList.add("hidden");
-          $("resultCard").classList.remove("hidden");
+          document.querySelectorAll(".progressCard").forEach(c => c.classList.add("hidden"));
+          document.querySelectorAll(".resultCard").forEach(c => c.classList.remove("hidden"));
           if (j.tts_warn) {
             $("ttsWarn").textContent = j.tts_warn;
             $("ttsWarn").classList.remove("hidden");
@@ -949,16 +1044,15 @@ $("go").onclick = async () => {
              <button type="button" class="copy" data-t="${esc(t)}">复制</button></div>`).join("");
           document.querySelectorAll(".copy").forEach(b =>
             b.onclick = () => copyText(b.dataset.t, b));
-          $("resultCard").scrollIntoView({behavior: "smooth", block: "start"});
+          document.querySelectorAll(".resultCard").forEach(c => c.scrollIntoView({behavior: "smooth", block: "start"}));
           renderArchive();
           loadHistory();
         }, 450);
       } else if (j.status === "error") {
         clearInterval(timer);
         $("go").disabled = false;
-        $("form").classList.remove("hidden");
-        $("dock").classList.remove("hidden");
-        $("progressCard").classList.add("hidden");
+        $("mediaForm").classList.remove("hidden");
+        document.querySelectorAll(".progressCard").forEach(c => c.classList.add("hidden"));
         showErr(j.message || "生成失败，请重试");
         if (j.detail) {
           $("errDetail").textContent = j.detail +
@@ -972,6 +1066,7 @@ $("go").onclick = async () => {
 };
 
 $("again").onclick = () => location.reload();
+$("curVoiceNote").onclick = () => showView("voice");
 init();
 </script>
 </body>
