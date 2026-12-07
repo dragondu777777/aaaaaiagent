@@ -132,6 +132,8 @@
   .go:active{transform:scale(.985)}
   .go:disabled{opacity:.55;box-shadow:none}
   .err{color:var(--err);font-size:13px;text-align:center;margin-top:9px}
+  .warn{background:#fff7e6;border:1px solid #f2d191;border-radius:12px;padding:10px 12px;
+        font-size:13px;line-height:1.6;color:#7a4d00;margin-top:10px;text-align:left}
   .detail{background:#fff5f5;border:1px solid #f3c2c2;border-radius:12px;padding:11px;margin-top:10px;
         font-size:11px;line-height:1.55;color:#7a1f1f;white-space:pre-wrap;word-break:break-all;
         max-height:220px;overflow:auto;font-family:ui-monospace,Consolas,monospace}
@@ -284,6 +286,7 @@
   <div class="card hidden" id="resultCard">
     <div class="step"><span class="n">✓</span><span class="t">成片好了</span>
       <span class="hint">9:16 竖屏</span></div>
+    <div class="warn hidden" id="ttsWarn"></div>
     <div class="phone"><video class="main" id="player" controls playsinline></video></div>
     <a class="dl" id="dl" href="#">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
@@ -426,12 +429,22 @@ function togglePreview(key, btn) {
     previewAudio.pause(); btn.innerHTML = PLAY; return;
   }
   if (previewAudio) { previewAudio.pause(); if (previewBtn) previewBtn.innerHTML = PLAY; }
+  $("err").classList.add("hidden");
+  // 试听失败不再静默复位：向服务端要回具体原因并显示出来。
+  const showPreviewErr = async () => {
+    btn.innerHTML = PLAY;
+    try {
+      const r = await fetch("/preview/" + key + ".mp3");
+      const j = await r.json().catch(() => ({}));
+      showErr(j.error || "试听失败，请检查网络后重试");
+    } catch (e) { showErr("试听失败，请检查网络后重试"); }
+  };
   previewAudio = new Audio("/preview/" + key + ".mp3");
   previewBtn = btn;
   btn.innerHTML = PAUSE;
   previewAudio.onended = () => { btn.innerHTML = PLAY; };
-  previewAudio.onerror = () => { btn.innerHTML = PLAY; };
-  previewAudio.play().catch(() => { btn.innerHTML = PLAY; });
+  previewAudio.onerror = showPreviewErr;
+  previewAudio.play().catch(showPreviewErr);
 }
 
 function renderDots() {
@@ -585,6 +598,12 @@ $("go").onclick = async () => {
         setTimeout(() => {
           $("progressCard").classList.add("hidden");
           $("resultCard").classList.remove("hidden");
+          if (j.tts_warn) {
+            $("ttsWarn").textContent = j.tts_warn;
+            $("ttsWarn").classList.remove("hidden");
+          } else {
+            $("ttsWarn").classList.add("hidden");
+          }
           $("player").src = "/video/" + id;
           $("dl").href = "/download/" + id;
           $("titles").innerHTML = (j.titles || []).map(t =>

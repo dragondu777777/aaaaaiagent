@@ -10,6 +10,7 @@
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -113,6 +114,40 @@ def load_profile():
     return {}
 
 
+def _ffprobe():
+    """便携包内 ffprobe 优先，否则用系统 PATH 里的。"""
+    p = os.path.join(ROOT, "bin", "ffprobe.exe")
+    if os.path.exists(p):
+        return p
+    return shutil.which("ffprobe") or ""
+
+
+def _preview_ok(path):
+    """试听缓存是否有效：大小 > 1KB 且能探到音频时长。
+    之前某次合成失败会在 preview/ 下留 0 字节/半截 mp3，路由又只认
+    “文件存在就直接返回”，结果就是某一个音色永远没声——先校验再返回。"""
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) < 1024:
+            return False
+        fp = _ffprobe()
+        if not fp:
+            return True  # 没有 ffprobe 时只能按大小判断
+        r = subprocess.run([fp, "-v", "quiet", "-show_entries",
+                            "format=duration", "-of", "csv=p=0", path],
+                           capture_output=True, text=True, timeout=15)
+        return r.returncode == 0 and float((r.stdout or "0").strip() or 0) > 0.5
+    except Exception:  # noqa
+        return False
+
+
+def _remove_quiet(path):
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
 def save_profile(data):
     keep = {k: str(data.get(k, ""))[:120]
             for k in ("shop", "industry", "price", "address", "need")}
@@ -204,8 +239,29 @@ def run_job(jid, params, img_dir, out_path, workdir):
                         titles = json.load(f).get("titles", [])
                 except Exception:
                     titles = []
+            # 回退透明化：Edge 失败回退到华燕时，在结果页明示，
+            # 否则用户会以为听到的就是选的那个音色。
+            tts_info = {}
+            tp2 = os.path.join(workdir, "tts_info.json")
+            if os.path.exists(tp2):
+                try:
+                    with open(tp2, encoding="utf-8") as f:
+                        tts_info = json.load(f)
+                except Exception:
+                    tts_info = {}
+            tts_warn = None
+            if tts_info.get("fallback"):
+                req = tts_info.get("requested", "")
+                actual = tts_info.get("voice", "")
+                req_name = EDGE_VOICES.get(req, req)
+                actual_name = VOICES.get(actual, actual)
+                reason = (tts_info.get("fallback_reason") or "").strip()
+                tts_warn = (f"你选的{req_name}在线配音失败，"
+                            f"已用{actual_name}代替"
+                            + (f"（{reason}）" if reason else "。")
+                            + "想用原音色可稍后重试，或检查网络。")
             set_job(jid, status="done", progress=100, message="生成完成",
-                    titles=titles)
+                    titles=titles, tts=tts_info, tts_warn=tts_warn)
         else:
             set_job(jid, status="error", progress=0,
                     message="生成失败，请重试",
@@ -287,26 +343,51 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             name = m.group(1)
             p = os.path.join(BASE, "preview", name)
+            # 缓存先校验：坏缓存（0 字节/半截文件）删掉重合，不要直接返回。
+            if os.path.exists(p) and not _preview_ok(p):
+                _remove_quiet(p)
             if os.path.exists(p):
                 return self.send_file(p, "audio/mpeg")
             # 在线音色没有预录试听：现场合成一段并缓存（需联网）
             voice_id = name[:-4]
             if voice_id in EDGE_VOICES:
-                try:
-                    r = subprocess.run(
-                        [VENV_PY, "-u", PIPELINE, "--shop", "试听",
-                         "--need", "试听", "--images", BASE,
-                         "--preview-voice", voice_id,
-                         "--preview-out", p],
-                        capture_output=True, text=True, cwd=ROOT,
-                        timeout=90,
-                        env=dict(os.environ, PYTHONIOENCODING="utf-8"))
-                    if r.returncode == 0 and os.path.exists(p):
-                        return self.send_file(p, "audio/mpeg")
-                except Exception:
-                    pass
+                vname = EDGE_VOICES[voice_id]
+                last_err = "网络不通"
+                for attempt in (1, 2):  # 失败重试 1 次（Edge 免费端点偶发波动）
+                    try:
+                        r = subprocess.run(
+                            [VENV_PY, "-u", PIPELINE, "--shop", "试听",
+                             "--need", "试听", "--images", BASE,
+                             "--preview-voice", voice_id,
+                             "--preview-out", p],
+                            capture_output=True, text=True, cwd=ROOT,
+                            timeout=90,
+                            env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                        if r.returncode == 0 and _preview_ok(p):
+                            return self.send_file(p, "audio/mpeg")
+                        # 合成失败不要留残留文件，否则下次直接播坏缓存。
+                        _remove_quiet(p)
+                        tail = ((r.stdout or "") + "\n" + (r.stderr or ""))
+                        lines = [x.strip() for x in tail.splitlines()
+                                 if x.strip()]
+                        # 优先取“试听失败（音色）：原因”那行，去掉前缀只留原因。
+                        cand = next(
+                            (x for x in reversed(lines) if "试听失败" in x),
+                            lines[-1] if lines else "")
+                        m2 = re.search(r"试听失败（[^）]*）：(.*)", cand)
+                        last_err = (m2.group(1) if m2 else cand)[-200:] \
+                            or "网络不通"
+                    except subprocess.TimeoutExpired:
+                        _remove_quiet(p)
+                        last_err = "连接超时（90 秒无响应）"
+                    except Exception as e:  # noqa
+                        _remove_quiet(p)
+                        last_err = str(e) or "未知错误"
+                    if attempt == 1:
+                        time.sleep(2)
                 return self.send_json(
-                    {"error": "在线试听需要联网，当前网络不可用"}, 503)
+                    {"error": f"{vname}试听失败（{last_err}），"
+                              "可先用离线音色，或稍后重试"}, 503)
             return self.send_json({"error": "not found"}, 404)
         if path == "/api/profile":
             return self.send_json(load_profile())

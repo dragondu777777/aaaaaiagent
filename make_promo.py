@@ -145,6 +145,9 @@ VOICES = {
 }
 
 # 在线音色（Edge TTS，需联网；失败自动回退 Piper）
+# 注意：晓辰（zh-CN-XiaochenNeural）在 Edge 免费端点上偶发失败
+# （同机上晓晓/云扬正常时它也可能失败，属服务端波动/限流，非配置问题），
+# 试听与生成都已加重试，失败时自动回退并在页面上明示，不再静默。
 EDGE_VOICES = {
     "zh-CN-XiaoxiaoNeural": "女声·晓晓",
     "zh-CN-XiaoyiNeural": "女声·晓伊",
@@ -540,6 +543,7 @@ def tts(text, voice, speed, workdir, word_subs="auto"):
             return wav, sub, dur, info
         except Exception as e:
             info["note"] = f"Edge 配音失败（{e}），已回退 Piper 离线音色"
+            info["fallback_reason"] = str(e)
             print(info["note"], flush=True)
             voice = "huayan"
     # Piper 失败直接抛错：不要出一条无声成片，调用方会把原因写进日志/页面。
@@ -690,6 +694,11 @@ def preview_voice(voice, out):
                        capture_output=True, text=True, cwd=BASE,
                        encoding="utf-8", errors="replace")
     if r.returncode != 0:
+        # 转码失败不要留半截文件：否则下次试听会直接播这个坏缓存。
+        try:
+            os.remove(out)
+        except OSError:
+            pass
         sys.exit("试听生成失败：" + (r.stderr or "")[-500:])
     print("试听：", out, flush=True)
 
@@ -739,6 +748,19 @@ def main():
     except Exception as e:
         # 配音失败不继续合成：宁可明确报错，也不出无声成片。
         sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+    # 把“实际用的哪个音色、有没有回退”写进 workdir，供网页端在结果页明示。
+    # （只靠日志里的“配音完成”一行，页面轮询是看不到回退的。）
+    with open(os.path.join(a.workdir, "tts_info.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({
+            "requested": a.voice,
+            "backend": tts_info["backend"],
+            "voice": tts_info["voice"],
+            "note": tts_info["note"],
+            "fallback_reason": tts_info.get("fallback_reason", ""),
+            "fallback": (tts_info["backend"] == "piper"
+                         and a.voice in EDGE_VOICES),
+        }, f, ensure_ascii=False)
     print(f"配音完成，时长 {dur:.1f}s（{tts_info['note']}）", flush=True)
     bgm = pick_bgm(a.bgm, dur, a.workdir)
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
