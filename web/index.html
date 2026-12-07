@@ -6,45 +6,116 @@
 <title>门店宣传片 · 一键生成探店短视频</title>
 <style>
   :root{
-    --brand:#ff4d2e; --brand2:#ff8a3c; --brand-soft:#fff1ec;
+    --brand:#5b6cff; --brand2:#9b5cf6; --brand3:#c026d3;
+    --brand-soft:#eef0ff;
     --ink:#17181c; --sub:#6b6f78; --faint:#9aa0aa;
     --line:#eceef1; --bg:#f4f5f7; --card:#fff;
     --ok:#18a058; --err:#e03131;
     --r:18px; --shadow:0 6px 24px rgba(23,24,28,.06), 0 1px 3px rgba(23,24,28,.05);
+    --grad:linear-gradient(135deg,#4f46e5 0%,#7c3aed 55%,#a855f7 100%);
   }
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html{scroll-behavior:smooth}
   body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
        background:var(--bg);color:var(--ink);line-height:1.5}
-  .wrap{max-width:560px;margin:0 auto;padding:0 14px 110px}
+  .wrap{max-width:560px;margin:0 auto;padding:0 14px 130px}
   .hidden{display:none!important}
   svg{display:block}
 
-  /* ---------- 头图 ---------- */
-  .hero{position:relative;overflow:hidden;border-radius:0 0 26px 26px;margin:0 -14px 16px;
-        padding:30px 22px 22px;color:#fff;
-        background:linear-gradient(135deg,#ff4d2e 0%,#ff6a3d 45%,#ff9a3d 100%)}
+  /* ---------- Hero：蓝紫渐变 ---------- */
+  .hero{position:relative;overflow:hidden;border-radius:0 0 26px 26px;margin:0 -14px 14px;
+        padding:26px 20px 20px;color:#fff;background:var(--grad)}
   .hero::before,.hero::after{content:"";position:absolute;border-radius:50%;
-        background:rgba(255,255,255,.14)}
-  .hero::before{width:220px;height:220px;right:-70px;top:-90px}
-  .hero::after{width:130px;height:130px;right:60px;bottom:-80px;background:rgba(255,255,255,.10)}
-  .hero .brand{display:flex;align-items:center;gap:12px;position:relative;z-index:1}
-  .logo{width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,.22);
-        display:flex;align-items:center;justify-content:center;flex:none;
-        box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
-  .hero h1{font-size:25px;font-weight:800;letter-spacing:.5px;line-height:1.2}
-  .hero .tag{font-size:13.5px;opacity:.95;margin-top:2px}
-  .hero .slogan{position:relative;z-index:1;margin-top:16px;font-size:15px;font-weight:600;line-height:1.6}
-  .hero .feats{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}
+        background:rgba(255,255,255,.13)}
+  .hero::before{width:230px;height:230px;right:-80px;top:-100px}
+  .hero::after{width:130px;height:130px;left:-50px;bottom:-90px;background:rgba(255,255,255,.09)}
+  .hero-top{display:flex;align-items:center;gap:14px;position:relative;z-index:1}
+  .hero-txt{flex:1;min-width:0}
+  .hero h1{font-size:26px;font-weight:800;letter-spacing:.5px;line-height:1.25}
+  .hero h1 em{font-style:normal;color:#ffd166}
+  .hero .sub{font-size:13.5px;opacity:.94;margin-top:6px;line-height:1.6}
+  .robot{flex:none;width:104px;height:104px}
+  .hero-cta{position:relative;z-index:1;margin-top:16px}
+  .hero-cta button{border:0;border-radius:999px;padding:13px 24px;color:#4f46e5;font-size:15.5px;
+        font-weight:800;cursor:pointer;background:#fff;font-family:inherit;
+        box-shadow:0 6px 18px rgba(0,0,0,.22);display:flex;align-items:center;gap:8px}
+  .hero-cta button:active{transform:scale(.97)}
+  .hero .feats{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
   .hero .feats span{font-size:12px;padding:4px 10px;border-radius:999px;
         background:rgba(255,255,255,.2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
+
+  /* ---------- 4 个圆形入口 ---------- */
+  .entries{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;
+        background:var(--card);border-radius:var(--r);padding:16px 8px 13px;margin-bottom:12px;box-shadow:var(--shadow)}
+  .entry{text-align:center;cursor:pointer;background:none;border:0;font-family:inherit;padding:0}
+  .entry .cir{width:52px;height:52px;border-radius:50%;margin:0 auto 7px;color:#fff;
+        display:flex;align-items:center;justify-content:center;
+        box-shadow:0 4px 12px rgba(91,108,255,.28)}
+  .entry .nm{font-size:13px;font-weight:600;color:var(--ink)}
+  .entry .ds{font-size:11px;color:var(--faint);margin-top:1px}
+  .entry:active .cir{transform:scale(.94)}
+
+  /* ---------- 爆款横条 ---------- */
+  .hotbar{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:var(--r);
+        padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow);cursor:pointer;border:0;width:100%;
+        font-family:inherit;text-align:left}
+  .hotbar .flame{width:38px;height:38px;flex:none;border-radius:12px;
+        background:linear-gradient(135deg,#ff7a18,#ff3d68);
+        display:flex;align-items:center;justify-content:center;color:#fff}
+  .hotbar .t1{font-size:15.5px;font-weight:800}
+  .hotbar .t1 b{color:#ff3d68}
+  .hotbar .t2{font-size:12px;color:var(--faint);margin-top:1px}
+  .hotbar .arr{margin-left:auto;color:var(--faint);flex:none}
+
+  /* ---------- 双功能卡 ---------- */
+  .func2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+  .func{border:0;background:var(--card);border-radius:var(--r);padding:15px 14px;text-align:left;
+        box-shadow:var(--shadow);cursor:pointer;font-family:inherit}
+  .func .fic{width:38px;height:38px;border-radius:12px;margin-bottom:9px;color:#fff;
+        display:flex;align-items:center;justify-content:center}
+  .func .t1{font-size:15px;font-weight:700}
+  .func .t2{font-size:12px;color:var(--faint);margin-top:2px}
+  .func .go2{margin-top:9px;font-size:12.5px;font-weight:700;color:var(--brand)}
+  .func:active{transform:scale(.98)}
+
+  /* ---------- 模板网格 ---------- */
+  .sec-head{display:flex;align-items:baseline;gap:8px;margin:6px 2px 10px}
+  .sec-head .t{font-size:17px;font-weight:800}
+  .sec-head .s{font-size:12px;color:var(--faint)}
+  .sec-head .more{margin-left:auto;font-size:12.5px;color:var(--brand);font-weight:600;
+        background:none;border:0;cursor:pointer;font-family:inherit}
+  .tpl-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+  .tpl{border:0;background:var(--card);border-radius:var(--r);overflow:hidden;text-align:left;
+        box-shadow:var(--shadow);cursor:pointer;font-family:inherit;padding:0}
+  .tpl.wide{grid-column:1 / -1}
+  .tpl .cover{height:104px;position:relative;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;gap:5px;color:#fff}
+  .tpl.wide .cover{height:88px}
+  .tpl .cover .ic{opacity:.95}
+  .tpl .cover .ct{font-size:17px;font-weight:800;letter-spacing:1px}
+  .tpl .cover .tag{position:absolute;top:8px;left:8px;font-size:11px;padding:2px 8px;border-radius:999px;
+        background:rgba(0,0,0,.28);color:#fff}
+  .tpl .cover .use{position:absolute;top:8px;right:8px;font-size:11px;padding:2px 8px;border-radius:999px;
+        background:rgba(255,255,255,.92);color:var(--brand);font-weight:700}
+  .tpl .body{padding:11px 12px 12px}
+  .tpl .t1{font-size:14.5px;font-weight:700}
+  .tpl .t2{font-size:12px;color:var(--sub);margin-top:3px;line-height:1.55}
+  .tpl.on{outline:2px solid var(--brand);outline-offset:-2px}
+  .tpl.on .use{background:var(--brand);color:#fff}
+
+  /* ---------- 写文案 chips ---------- */
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+  .chip{border:1.5px solid var(--line);background:var(--card);border-radius:999px;
+        padding:9px 15px;font-size:13.5px;font-weight:600;color:var(--sub);cursor:pointer;
+        font-family:inherit;display:flex;align-items:center;gap:6px;box-shadow:var(--shadow)}
+  .chip .cdot{width:8px;height:8px;border-radius:50%;flex:none}
+  .chip.on{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
 
   /* ---------- 卡片与步骤 ---------- */
   .card{background:var(--card);border-radius:var(--r);padding:18px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
   .step{display:flex;align-items:center;gap:9px;margin-bottom:14px}
   .step .n{width:24px;height:24px;border-radius:8px;flex:none;color:#fff;font-size:13px;font-weight:700;
-        display:inline-flex;align-items:center;justify-content:center;
-        background:linear-gradient(135deg,var(--brand),var(--brand2))}
+        display:inline-flex;align-items:center;justify-content:center;background:var(--grad)}
   .step .t{font-size:16px;font-weight:700}
   .step .hint{margin-left:auto;font-size:12px;color:var(--faint)}
   .lbl{font-size:13px;color:var(--sub);margin:0 0 7px 2px;font-weight:500}
@@ -61,7 +132,7 @@
   .upload .small{font-size:12px;color:var(--faint);margin-top:3px}
   .dots{display:flex;gap:5px;justify-content:center;margin-top:12px}
   .dots i{width:22px;height:4px;border-radius:2px;background:#e7eaee}
-  .dots i.on{background:linear-gradient(90deg,var(--brand),var(--brand2))}
+  .dots i.on{background:var(--grad)}
   .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
   .thumb{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:#111}
   .thumb img,.thumb video{width:100%;height:100%;object-fit:cover;display:block}
@@ -74,8 +145,8 @@
   input[type=text],textarea{width:100%;border:1.5px solid var(--line);border-radius:12px;
         padding:12px 13px;font-size:16px;outline:none;background:#fbfbfc;color:var(--ink);
         font-family:inherit;transition:.15s}
-  input[type=text]:focus,textarea:focus{border-color:var(--brand2);background:#fff;
-        box-shadow:0 0 0 3px rgba(255,138,60,.15)}
+  input[type=text]:focus,textarea:focus{border-color:var(--brand);background:#fff;
+        box-shadow:0 0 0 3px rgba(91,108,255,.15)}
   textarea{resize:none;height:66px;line-height:1.55}
   ::placeholder{color:#b7bcc4}
 
@@ -85,7 +156,7 @@
         cursor:pointer;background:#fbfbfc;transition:.15s}
   .ind .ic{width:30px;height:30px;margin:0 auto 5px;color:#8a9099;display:flex;align-items:center;justify-content:center}
   .ind .nm{font-size:13px;color:var(--sub);font-weight:500}
-  .ind.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 3px 10px rgba(255,77,46,.12)}
+  .ind.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 3px 10px rgba(91,108,255,.14)}
   .ind.on .ic{color:var(--brand)}
   .ind.on .nm{color:var(--brand);font-weight:700}
 
@@ -99,8 +170,8 @@
   .voice .tg{font-size:11px;color:var(--faint);margin-top:1px}
   .voice .play{margin:8px auto 0;width:30px;height:30px;border-radius:50%;border:0;cursor:pointer;
         background:#eef0f3;color:var(--sub);display:flex;align-items:center;justify-content:center}
-  .voice.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 3px 10px rgba(255,77,46,.12)}
-  .voice.on .play{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff}
+  .voice.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 3px 10px rgba(91,108,255,.14)}
+  .voice.on .play{background:var(--grad);color:#fff}
   .voice .chk{position:absolute;top:6px;right:6px;width:17px;height:17px;border-radius:50%;
         background:var(--brand);color:#fff;display:none;align-items:center;justify-content:center}
   .voice.on .chk{display:flex}
@@ -116,19 +187,14 @@
   .bgm .ic{width:28px;height:28px;margin:0 auto 5px;color:#8a9099;display:flex;align-items:center;justify-content:center}
   .bgm .nm{font-size:13.5px;font-weight:600;color:var(--sub)}
   .bgm .ds{font-size:11px;color:var(--faint);margin-top:1px}
-  .bgm.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 3px 10px rgba(255,77,46,.12)}
+  .bgm.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 3px 10px rgba(91,108,255,.14)}
   .bgm.on .ic{color:var(--brand)}
   .bgm.on .nm{color:var(--brand)}
 
   /* ---------- 生成按钮 ---------- */
-  .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;
-        background:rgba(255,255,255,.92);backdrop-filter:blur(10px);
-        border-top:1px solid var(--line);padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
-  .dock .inner{max-width:560px;margin:0 auto}
   .go{width:100%;border:0;border-radius:14px;padding:16px;color:#fff;font-size:17px;font-weight:800;
         letter-spacing:1px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;
-        background:linear-gradient(135deg,var(--brand),var(--brand2));
-        box-shadow:0 8px 20px rgba(255,90,40,.35);font-family:inherit}
+        background:var(--grad);box-shadow:0 8px 20px rgba(124,58,237,.35);font-family:inherit}
   .go:active{transform:scale(.985)}
   .go:disabled{opacity:.55;box-shadow:none}
   .err{color:var(--err);font-size:13px;text-align:center;margin-top:9px}
@@ -137,6 +203,25 @@
   .detail{background:#fff5f5;border:1px solid #f3c2c2;border-radius:12px;padding:11px;margin-top:10px;
         font-size:11px;line-height:1.55;color:#7a1f1f;white-space:pre-wrap;word-break:break-all;
         max-height:220px;overflow:auto;font-family:ui-monospace,Consolas,monospace}
+
+  /* ---------- 档案库 ---------- */
+  .arch-item{border:1.5px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px;background:#fbfbfc}
+  .arch-item .top{display:flex;align-items:baseline;gap:8px}
+  .arch-item .nm{font-size:15.5px;font-weight:700}
+  .arch-item .tag{background:var(--brand-soft);color:var(--brand);font-size:11px;padding:2px 8px;border-radius:999px;font-weight:700;flex:none}
+  .arch-item .when{margin-left:auto;font-size:11.5px;color:var(--faint);flex:none}
+  .arch-item .meta{font-size:13px;color:var(--sub);margin-top:6px;line-height:1.7}
+  .arch-item .meta b{color:var(--ink);font-weight:600}
+  .arch-item .acts{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
+  .arch-item .acts button{border:1px solid var(--line);background:#fff;border-radius:999px;
+        padding:6px 13px;font-size:12.5px;font-weight:600;color:var(--sub);cursor:pointer;font-family:inherit}
+  .arch-item .acts button.pri{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
+  .arch-item .acts button.danger{color:var(--err)}
+  .arch-empty{color:var(--faint);font-size:13.5px;text-align:center;padding:14px 0 6px;line-height:1.7}
+  .add-arch{width:100%;border:0;border-radius:14px;padding:15px;color:#fff;font-size:16px;font-weight:800;
+        letter-spacing:1px;cursor:pointer;background:var(--grad);
+        box-shadow:0 8px 20px rgba(124,58,237,.3);font-family:inherit;margin-top:4px}
+  .add-arch:active{transform:scale(.985)}
 
   /* ---------- 进度 ---------- */
   .stages{display:flex;align-items:flex-start;margin:6px 2px 16px}
@@ -147,14 +232,14 @@
   .stage::before{content:"";position:absolute;top:15px;left:-50%;width:100%;height:2px;background:#e7eaee}
   .stage:first-child::before{display:none}
   .stage.done::before{background:var(--brand2)}
-  .stage.done .dot{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff}
+  .stage.done .dot{background:var(--grad);color:#fff}
   .stage.done .sn{color:var(--ink);font-weight:600}
   .stage.act .dot{background:#fff;color:var(--brand);box-shadow:0 0 0 2px var(--brand2);animation:pulse 1.2s infinite}
   .stage.act .sn{color:var(--brand);font-weight:700}
-  @keyframes pulse{0%{box-shadow:0 0 0 2px var(--brand2)}50%{box-shadow:0 0 0 6px rgba(255,138,60,.18)}100%{box-shadow:0 0 0 2px var(--brand2)}}
+  @keyframes pulse{0%{box-shadow:0 0 0 2px var(--brand2)}50%{box-shadow:0 0 0 6px rgba(155,92,246,.18)}100%{box-shadow:0 0 0 2px var(--brand2)}}
   .bar{height:10px;background:#f0f1f4;border-radius:6px;overflow:hidden}
   .bar i{display:block;height:100%;width:0;border-radius:6px;transition:width .6s ease;
-        background:linear-gradient(90deg,var(--brand),var(--brand2));position:relative;overflow:hidden}
+        background:var(--grad);position:relative;overflow:hidden}
   .bar i::after{content:"";position:absolute;inset:0;
         background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);
         animation:shim 1.4s infinite}
@@ -183,7 +268,7 @@
   .hist-item:last-child{border-bottom:0}
   .hist-item .thumb2{width:40px;height:52px;border-radius:9px;flex:none;color:#fff;
         display:flex;align-items:center;justify-content:center;
-        background:linear-gradient(150deg,#3a3f47,#17181c)}
+        background:linear-gradient(150deg,#6366f1,#4f46e5)}
   .hist-item .meta{flex:1;min-width:0}
   .hist-item .nm{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .hist-item .sub{font-size:12px;color:var(--faint);margin-top:2px;display:flex;align-items:center;gap:6px}
@@ -194,27 +279,128 @@
   .hist-item .acts a:active{background:var(--brand-soft);color:var(--brand)}
 
   .foot{text-align:center;font-size:12px;color:var(--faint);margin-top:18px;line-height:1.7}
+
+  /* ---------- 底部导航 ---------- */
+  .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;
+        background:rgba(255,255,255,.96);backdrop-filter:blur(10px);
+        border-top:1px solid var(--line);padding:7px 6px calc(7px + env(safe-area-inset-bottom))}
+  .tabbar{max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
+  .tab{background:none;border:0;cursor:pointer;font-family:inherit;color:var(--faint);
+        display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;padding:3px 0}
+  .tab.on{color:var(--brand);font-weight:700}
 </style>
 </head>
-<body>
+<body id="top">
 
+<!-- ============ Hero ============ -->
 <div class="hero">
-  <div class="brand">
-    <div class="logo">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="4" width="19" height="16" rx="4" fill="rgba(255,255,255,.25)"/><path d="M10 8.8v6.4c0 .8.9 1.3 1.6.9l5-3.2c.6-.4.6-1.4 0-1.8l-5-3.2c-.7-.4-1.6.1-1.6.9Z" fill="#fff"/></svg>
+  <div class="hero-top">
+    <div class="hero-txt">
+      <h1>门店宣传片<br><em>上传素材，说句话</em><br>AI 帮你剪成片</h1>
+      <div class="sub">拍几张店内照片，说一句需求<br>自动生成能直接发抖音的探店短视频</div>
     </div>
-    <div>
-      <h1>门店宣传片</h1>
-      <div class="tag">本地商家短视频一键生成</div>
-    </div>
+    <!-- 机器人吉祥物（原创线条插画，非对方形象） -->
+    <svg class="robot" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+      <line x1="60" y1="10" x2="60" y2="24" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+      <circle cx="60" cy="9" r="6" fill="#ffd166"/>
+      <rect x="18" y="24" width="84" height="56" rx="20" fill="#fff"/>
+      <rect x="18" y="24" width="84" height="56" rx="20" stroke="rgba(255,255,255,.4)" stroke-width="2"/>
+      <circle cx="44" cy="48" r="9" fill="#4f46e5"/>
+      <circle cx="76" cy="48" r="9" fill="#4f46e5"/>
+      <circle cx="46.5" cy="45.5" r="3" fill="#7df9ff"/>
+      <circle cx="78.5" cy="45.5" r="3" fill="#7df9ff"/>
+      <path d="M48 63q12 9 24 0" stroke="#4f46e5" stroke-width="4" stroke-linecap="round"/>
+      <rect x="34" y="84" width="52" height="26" rx="12" fill="rgba(255,255,255,.22)"/>
+      <path d="M52 91v12l12-6-12-6Z" fill="#fff"/>
+      <path d="M14 52q-8 4-4 12M106 52q8 4 4 12" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+    </svg>
   </div>
-  <div class="slogan">拍几张店内照片，说一句需求<br>自动生成能直接发的探店短视频</div>
+  <div class="hero-cta">
+    <button type="button" id="heroCta">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+      上传素材 AI 帮我做
+    </button>
+  </div>
   <div class="feats"><span>AI 口播文案</span><span>真人感配音</span><span>自动字幕</span><span>背景音乐</span><span>价格条</span></div>
 </div>
 
 <div class="wrap">
+
+  <!-- ============ 4 个入口 ============ -->
+  <div class="entries">
+    <button type="button" class="entry" data-goto="archiveCard">
+      <span class="cir" style="background:linear-gradient(135deg,#5b6cff,#8b5cf6)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Z"/><path d="M9 12h6M9 15.5h4"/></svg>
+      </span>
+      <span class="nm">档案库</span><div class="ds">店铺信息</div>
+    </button>
+    <button type="button" class="entry" data-goto="templatesCard">
+      <span class="cir" style="background:linear-gradient(135deg,#f59e0b,#f97316)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21"/></svg>
+      </span>
+      <span class="nm">模板库</span><div class="ds">行业模板</div>
+    </button>
+    <button type="button" class="entry" data-goto="voiceCard">
+      <span class="cir" style="background:linear-gradient(135deg,#06b6d4,#3b82f6)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 4V6L7 10H4Z"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/></svg>
+      </span>
+      <span class="nm">声音库</span><div class="ds">9 种配音</div>
+    </button>
+    <button type="button" class="entry" data-goto="uploadCard">
+      <span class="cir" style="background:linear-gradient(135deg,#10b981,#34d399)">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 4.5-4.5 3 3L16 11l4 4"/></svg>
+      </span>
+      <span class="nm">素材库</span><div class="ds">照片视频</div>
+    </button>
+  </div>
+
+  <!-- ============ 爆款横条 ============ -->
+  <button type="button" class="hotbar" id="hotbar">
+    <span class="flame">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.8 3.2 3.4 4.6 4.6 7.2 1 2.2.6 4.7-1 6.6.2-1.6-.4-2.6-1.3-3.5-.4 1.2-1.3 2-2.6 2.3.5-2.5-.5-4.7-1.7-6.4C8.9 7 9.5 4.6 12 2.5Zm1.8 15.4c-3 0-5.3-2.3-5.3-5.4 0-1.9.8-3.5 1.7-4.8-1.9 1.5-3 4-3 6.5 0 3.9 3.1 6.9 7 6.9 2 0 3.8-.8 5-2.1-.8.5-1.8.9-2.9.9h-2.5Z" transform="scale(.92) translate(1,1)"/></svg>
+    </span>
+    <span>
+      <span class="t1">同城爆款视频 <b>热门模板一键套用</b></span>
+      <div class="t2">看看同行怎么拍，照着套就行</div>
+    </span>
+    <span class="arr"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+  </button>
+
+  <!-- ============ 双功能卡 ============ -->
+  <div class="func2">
+    <button type="button" class="func" data-goto="uploadCard">
+      <span class="fic" style="background:linear-gradient(135deg,#5b6cff,#8b5cf6)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>
+      </span>
+      <div class="t1">素材智能成片</div>
+      <div class="t2">上传照片视频就开剪</div>
+      <div class="go2">立即生成 &gt;</div>
+    </button>
+    <button type="button" class="func" data-goto="templatesCard">
+      <span class="fic" style="background:linear-gradient(135deg,#f59e0b,#f97316)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+      </span>
+      <div class="t1">一键生同款</div>
+      <div class="t2">选个行业模板直接套</div>
+      <div class="go2">去挑模板 &gt;</div>
+    </button>
+  </div>
+
+  <!-- ============ 行业模板 ============ -->
+  <div id="templatesCard">
+    <div class="sec-head"><span class="t">热门模板</span><span class="s">点一个就套上</span></div>
+    <div class="tpl-grid" id="tplGrid"></div>
+  </div>
+
+  <!-- ============ 写文案 ============ -->
+  <div>
+    <div class="sec-head"><span class="t">写文案</span><span class="s">点一下，提示就填进需求框</span></div>
+    <div class="chips" id="chips"></div>
+  </div>
+
+  <!-- ============ 主流程 ============ -->
   <div id="form">
-    <div class="card">
+    <div class="card" id="uploadCard">
       <div class="step"><span class="n">1</span><span class="t">上传素材</span>
         <span class="hint" id="count">选 3–8 个</span></div>
       <div class="upload" id="picker">
@@ -227,7 +413,7 @@
       <div class="thumbs" id="thumbs"></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="shopCard">
       <div class="step"><span class="n">2</span><span class="t">店铺信息</span>
         <span class="hint">填一次自动记住</span></div>
       <div class="lbl">选择行业</div>
@@ -244,7 +430,7 @@
       <textarea id="need" placeholder="例如：新店开业，老师傅手艺好，不推销不办卡" maxlength="120"></textarea></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="voiceCard">
       <div class="step"><span class="n">3</span><span class="t">配音和音乐</span>
         <span class="hint">点播放可试听</span></div>
       <div class="lbl">选择音色</div>
@@ -266,8 +452,21 @@
       <div class="bgms" id="bgms"></div></div>
     </div>
 
+    <button class="go" id="go">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.9L12 16.5l-1.9-5.6L4.5 9l5.6-1.4L12 2Zm7 11 .9 2.6L22.5 17l-2.6.9L19 20.5l-.9-2.6L15.5 17l2.6-1.4L19 13ZM5 15l.7 2L7.7 17.7 5.7 18.4 5 20.4l-.7-2-2-.7 2-.7L5 15Z"/></svg>
+      生成宣传片
+    </button>
+
     <div class="err hidden" id="err"></div>
     <pre class="detail hidden" id="errDetail"></pre>
+  </div>
+
+  <!-- ============ 档案库 ============ -->
+  <div class="card" id="archiveCard" style="margin-top:12px">
+    <div class="step"><span class="n">▤</span><span class="t">门店档案</span>
+      <span class="hint" id="archCount"></span></div>
+    <div id="archiveList"></div>
+    <button class="add-arch" id="addArch" type="button">+ 新增门店档案</button>
   </div>
 
   <div class="card hidden" id="progressCard">
@@ -305,11 +504,24 @@
   <div class="foot">素材与成片只保存在本机，不上传云端<br>在线音色（Edge）需要联网；离线音色本机直接生成<br>生成一条约 1 分钟，请勿关闭生成窗口</div>
 </div>
 
+<!-- ============ 底部导航 ============ -->
 <div class="dock" id="dock">
-  <div class="inner">
-    <button class="go" id="go">
-      <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.9L12 16.5l-1.9-5.6L4.5 9l5.6-1.4L12 2Zm7 11 .9 2.6L22.5 17l-2.6.9L19 20.5l-.9-2.6L15.5 17l2.6-1.4L19 13ZM5 15l.7 2L7.7 17.7 5.7 18.4 5 20.4l-.7-2-2-.7 2-.7L5 15Z"/></svg>
-      生成宣传片
+  <div class="tabbar">
+    <button type="button" class="tab on" data-goto="top">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+      首页
+    </button>
+    <button type="button" class="tab" data-goto="archiveCard">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Z"/></svg>
+      档案
+    </button>
+    <button type="button" class="tab" data-goto="historyCard">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z"/></svg>
+      作品
+    </button>
+    <button type="button" class="tab" data-goto="shopCard">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg>
+      我的
     </button>
   </div>
 </div>
@@ -337,21 +549,150 @@ const MUSIC_ICON = '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" 
 const PLAY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5-13-7.5Z"/></svg>';
 const PAUSE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>';
 const CHECK = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6.5"/></svg>';
-const AV_COLORS = ["#ff7a59", "#ff9f43", "#5b8def", "#7c6ff0", "#18a058"];
+const AV_COLORS = ["#6366f1", "#f59e0b", "#5b8def", "#7c6ff0", "#18a058"];
 const BGM_DESC = {"light": "清新日常", "calm": "舒缓抒情", "lively": "节奏感强"};
 
+/* 行业模板卡：纯 CSS 配色封面，不用外部图片 */
+const TEMPLATES = [
+  {ind: "餐饮", grad: "linear-gradient(135deg,#f97316,#ef4444)", tag: "美食探店", desc: "菜品现做、环境干净，适合饭点发", hint: "菜品都是现点现做，分量实在，店里干净"},
+  {ind: "理发", grad: "linear-gradient(135deg,#1e3a5f,#3b82f6)", tag: "手艺探店", desc: "师傅手艺稳、不推销，午休就能剪", hint: "新店开业，老师傅手艺好，不推销不办卡"},
+  {ind: "服装", grad: "linear-gradient(135deg,#9d174d,#ec4899)", tag: "上新穿搭", desc: "店主亲选款式，实拍上身不修图", hint: "上新了，店主亲自挑的款，上身效果实拍"},
+  {ind: "建材", grad: "linear-gradient(135deg,#3f3f46,#eab308)", tag: "装修选材", desc: "品类齐全、明码标价，老板懂行", hint: "装修材料一次看齐，价格标得明明白白"},
+  {ind: "汽修", grad: "linear-gradient(135deg,#14532d,#22c55e)", tag: "修车保养", desc: "先报价再动手，旧件给你看", hint: "车该保养了，师傅经验老道，先报价再动手"},
+];
+/* 写文案分类：点一下把提示填进需求框 */
+const CHIP_PROMPTS = [
+  {nm: "门店文案", c: "#5b6cff", text: "新店开业，老师傅手艺好，不推销不办卡"},
+  {nm: "对话文案", c: "#f59e0b", text: "顾客问价格贵不贵，店主笑着说一分钱一分货"},
+  {nm: "选题开篇", c: "#06b6d4", text: "同样是剪头发，为什么他家天天排队"},
+  {nm: "改写仿写", c: "#ec4899", text: "把这条爆款文案改成我们店的版本"},
+  {nm: "Vlog", c: "#10b981", text: "跟拍店主忙碌的一天，从开门到打烊"},
+  {nm: "爆款选题", c: "#ef4444", text: "花15块剪了个头，老板说我赚了"},
+];
+
+function scrollToId(id) {
+  const el = id === "top" ? document.body : $(id);
+  if (!el) return;
+  if (id === "top") window.scrollTo({top: 0, behavior: "smooth"});
+  else el.scrollIntoView({behavior: "smooth", block: "start"});
+  document.querySelectorAll(".tab").forEach(t =>
+    t.classList.toggle("on", t.dataset.goto === id));
+}
+document.querySelectorAll("[data-goto]").forEach(el => {
+  el.addEventListener("click", () => scrollToId(el.dataset.goto));
+});
+$("heroCta").onclick = () => { scrollToId("uploadCard"); setTimeout(() => $("files").click(), 450); };
+$("hotbar").onclick = () => scrollToId("templatesCard");
+
+function renderTemplates() {
+  $("tplGrid").innerHTML = TEMPLATES.map((t, i) => `
+    <button type="button" class="tpl${i === TEMPLATES.length - 1 ? " wide" : ""}${t.ind === industry ? " on" : ""}" data-ind="${esc(t.ind)}">
+      <span class="cover" style="background:${t.grad}">
+        <span class="tag">${esc(t.tag)}</span><span class="use">${t.ind === industry ? "已选用" : "点我套用"}</span>
+        <span class="ic">${ICONS[t.ind] || ""}</span>
+        <span class="ct">${esc(t.ind)}探店</span>
+      </span>
+      <span class="body"><span class="t1">${esc(t.ind)} · ${esc(t.tag)}</span>
+      <div class="t2">${esc(t.desc)}</div></span>
+    </button>`).join("");
+  document.querySelectorAll("#tplGrid .tpl").forEach(c => {
+    c.onclick = () => {
+      industry = c.dataset.ind;
+      document.querySelectorAll("#industries .ind").forEach(x =>
+        x.classList.toggle("on", x.dataset.i === industry));
+      document.querySelectorAll("#tplGrid .tpl").forEach(x => {
+        const on = x.dataset.ind === industry;
+        x.classList.toggle("on", on);
+        const u = x.querySelector(".use");
+        if (u) u.textContent = on ? "已选用" : "点我套用";
+      });
+      const t = TEMPLATES.find(x => x.ind === industry);
+      if (t && !$("need").value.trim()) $("need").value = t.hint;
+      scrollToId("uploadCard");
+    };
+  });
+}
+
+function renderChips() {
+  $("chips").innerHTML = CHIP_PROMPTS.map((c, i) =>
+    `<button type="button" class="chip" data-i="${i}">
+       <span class="cdot" style="background:${c.c}"></span>${esc(c.nm)}</button>`).join("");
+  document.querySelectorAll("#chips .chip").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll("#chips .chip").forEach(x => x.classList.remove("on"));
+      b.classList.add("on");
+      $("need").value = CHIP_PROMPTS[+b.dataset.i].text;
+      $("need").focus();
+    };
+  });
+}
+
+function setIndustry(v) {
+  industry = v;
+  document.querySelectorAll("#industries .ind").forEach(x =>
+    x.classList.toggle("on", x.dataset.i === industry));
+  document.querySelectorAll("#tplGrid .tpl").forEach(x => {
+    const on = x.dataset.ind === industry;
+    x.classList.toggle("on", on);
+    const u = x.querySelector(".use");
+    if (u) u.textContent = on ? "已选用" : "点我套用";
+  });
+}
+
+async function renderArchive() {
+  let p = {};
+  try { p = await (await fetch("/api/profile")).json(); } catch (e) {}
+  $("archCount").textContent = p.shop ? "已保存 1 份档案" : "";
+  if (!p.shop) {
+    $("archiveList").innerHTML = `<div class="arch-empty">还没有门店档案<br>填一次店铺信息，生成时自动保存，下次直接用</div>`;
+    return;
+  }
+  $("archiveList").innerHTML = `
+    <div class="arch-item">
+      <div class="top"><span class="nm">${esc(p.shop)}</span>
+        ${p.industry ? `<span class="tag">${esc(p.industry)}</span>` : ""}
+        <span class="when">默认档案</span></div>
+      <div class="meta">
+        ${p.address ? `<div>地址：<b>${esc(p.address)}</b></div>` : ""}
+        ${p.price ? `<div>价格：<b>${esc(p.price)}</b></div>` : ""}
+        ${p.need ? `<div>需求：${esc(p.need)}</div>` : ""}
+      </div>
+      <div class="acts">
+        <button type="button" class="pri" id="archUse">设为默认</button>
+        <button type="button" id="archEdit">编辑</button>
+        <button type="button" id="archDel" class="danger">删除</button>
+      </div>
+    </div>`;
+  $("archUse").onclick = () => {
+    $("shop").value = p.shop || ""; $("price").value = p.price || "";
+    $("address").value = p.address || ""; $("need").value = p.need || "";
+    if (p.industry) setIndustry(p.industry);
+    scrollToId("uploadCard");
+  };
+  $("archEdit").onclick = () => { scrollToId("shopCard"); setTimeout(() => $("shop").focus(), 450); };
+  $("archDel").onclick = async () => {
+    if (!confirm("确定删除这份门店档案吗？")) return;
+    try {
+      await fetch("/api/profile", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({shop: "", industry: "", price: "", address: "", need: ""})});
+    } catch (e) {}
+    $("shop").value = ""; $("price").value = ""; $("address").value = ""; $("need").value = "";
+    renderArchive();
+  };
+}
+$("addArch").onclick = () => { scrollToId("shopCard"); setTimeout(() => $("shop").focus(), 450); };
+
 async function init() {
+  renderTemplates();
+  renderChips();
   try {
     const o = await (await fetch("/api/options")).json();
     $("industries").innerHTML = o.industries.map(i =>
       `<div class="ind${i === industry ? " on" : ""}" data-i="${esc(i)}">
          <div class="ic">${ICONS[i] || ""}</div><div class="nm">${esc(i)}</div></div>`).join("");
     document.querySelectorAll("#industries .ind").forEach(c => {
-      c.onclick = () => {
-        industry = c.dataset.i;
-        document.querySelectorAll("#industries .ind").forEach(x =>
-          x.classList.toggle("on", x.dataset.i === industry));
-      };
+      c.onclick = () => setIndustry(c.dataset.i);
     });
 
     const ventries = Object.entries(o.voices);
@@ -414,13 +755,10 @@ async function init() {
     if (p.price) $("price").value = p.price;
     if (p.address) $("address").value = p.address;
     if (p.need) $("need").value = p.need;
-    if (p.industry) {
-      industry = p.industry;
-      document.querySelectorAll("#industries .ind").forEach(x =>
-        x.classList.toggle("on", x.dataset.i === industry));
-    }
+    if (p.industry) setIndustry(p.industry);
   } catch (e) {}
   renderDots();
+  renderArchive();
   loadHistory();
 }
 
@@ -612,6 +950,7 @@ $("go").onclick = async () => {
           document.querySelectorAll(".copy").forEach(b =>
             b.onclick = () => copyText(b.dataset.t, b));
           $("resultCard").scrollIntoView({behavior: "smooth", block: "start"});
+          renderArchive();
           loadHistory();
         }, 450);
       } else if (j.status === "error") {
