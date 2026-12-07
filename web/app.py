@@ -32,6 +32,15 @@ MAX_BODY = 200 * 1024 * 1024
 
 INDUSTRIES = ["餐饮", "理发", "服装", "建材", "汽修"]
 VOICES = {"huayan": "女声·华燕", "xiao_ya": "女声·小雅", "chaowen": "男声·超文"}
+EDGE_VOICES = {}
+try:
+    sys.path.insert(0, ROOT)
+    from make_promo import EDGE_VOICES as _EV, EDGE_VOICE_STYLES as _EVS
+    EDGE_VOICES = dict(_EV)
+    EDGE_VOICE_STYLES = dict(_EVS)
+except Exception:  # noqa
+    EDGE_VOICE_STYLES = {}
+ALL_VOICES = {**VOICES, **EDGE_VOICES}
 BGM_STYLES = {"light": "轻快", "calm": "舒缓", "lively": "动感"}
 MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp",
               ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
@@ -159,6 +168,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--industry", params["industry"], "--price", params["price"],
            "--address", params["address"], "--voice", params["voice"],
            "--speed", str(params["speed"]), "--bgm", params["bgm"],
+           "--word-subs", params.get("word_subs", "auto"),
            "--images", img_dir, "--out", out_path, "--workdir", workdir]
     log_path = os.path.join(os.path.dirname(out_path), "run.log")
     tail = []
@@ -273,11 +283,30 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self.send_file(os.path.join(BASE, "index.html"),
                                   "text/html; charset=utf-8")
-        m = re.match(r"^/preview/([a-z0-9_]+\.mp3)$", path)
+        m = re.match(r"^/preview/([A-Za-z0-9_\-\.]+\.mp3)$", path)
         if m:
-            p = os.path.join(BASE, "preview", m.group(1))
+            name = m.group(1)
+            p = os.path.join(BASE, "preview", name)
             if os.path.exists(p):
                 return self.send_file(p, "audio/mpeg")
+            # 在线音色没有预录试听：现场合成一段并缓存（需联网）
+            voice_id = name[:-4]
+            if voice_id in EDGE_VOICES:
+                try:
+                    r = subprocess.run(
+                        [VENV_PY, "-u", PIPELINE, "--shop", "试听",
+                         "--need", "试听", "--images", BASE,
+                         "--preview-voice", voice_id,
+                         "--preview-out", p],
+                        capture_output=True, text=True, cwd=ROOT,
+                        timeout=90,
+                        env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                    if r.returncode == 0 and os.path.exists(p):
+                        return self.send_file(p, "audio/mpeg")
+                except Exception:
+                    pass
+                return self.send_json(
+                    {"error": "在线试听需要联网，当前网络不可用"}, 503)
             return self.send_json({"error": "not found"}, 404)
         if path == "/api/profile":
             return self.send_json(load_profile())
@@ -286,6 +315,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/options":
             return self.send_json({"industries": INDUSTRIES,
                                    "voices": VOICES,
+                                   "edge_voices": EDGE_VOICES,
+                                   "edge_voice_styles": EDGE_VOICE_STYLES,
                                    "bgm_styles": BGM_STYLES})
         m = re.match(r"^/api/status/([0-9a-f]+)$", path)
         if m:
@@ -339,6 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             "address": f("address"),
             "voice": f("voice", "huayan"),
             "bgm": f("bgm", "light"),
+            "word_subs": "on" if f("word_subs", "on") == "on" else "off",
         }
         try:
             params["speed"] = min(max(float(f("speed", "1.0")), 0.7), 1.5)
@@ -346,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             params["speed"] = 1.0
         if params["industry"] not in INDUSTRIES:
             params["industry"] = "餐饮"
-        if params["voice"] not in VOICES:
+        if params["voice"] not in ALL_VOICES:
             params["voice"] = "huayan"
         if params["bgm"] not in BGM_STYLES:
             params["bgm"] = "light"

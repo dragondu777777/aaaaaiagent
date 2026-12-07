@@ -114,6 +114,24 @@ VOICES = {
     "chaowen": "男声·超文",
 }
 
+# 在线音色（Edge TTS，需联网；失败自动回退 Piper）
+EDGE_VOICES = {
+    "zh-CN-XiaoxiaoNeural": "女声·晓晓",
+    "zh-CN-XiaoyiNeural": "女声·晓伊",
+    "zh-CN-XiaochenNeural": "女声·晓辰",
+    "zh-CN-YunyangNeural": "男声·云扬",
+    "zh-CN-YunjianNeural": "男声·云健",
+    "zh-CN-YunxiNeural": "男声·云希",
+}
+EDGE_VOICE_STYLES = {
+    "zh-CN-XiaoxiaoNeural": "温柔亲切",
+    "zh-CN-XiaoyiNeural": "活泼开朗",
+    "zh-CN-XiaochenNeural": "甜美",
+    "zh-CN-YunyangNeural": "沉稳专业",
+    "zh-CN-YunjianNeural": "有力干脆",
+    "zh-CN-YunxiNeural": "年轻阳光",
+}
+
 BGM_STYLES = {
     "light": "轻快",
     "calm": "舒缓",
@@ -219,9 +237,166 @@ def piper_cmd():
     return [sys.executable, "-m", "piper"]
 
 
-def tts(text, voice, speed, workdir):
+def probe_duration(path):
+    r = subprocess.run(
+        [FFPROBE, "-v", "quiet", "-print_format", "json",
+         "-show_format", path], capture_output=True, text=True,
+        encoding="utf-8", errors="replace")
+    return float(json.loads(r.stdout)["format"]["duration"])
+
+
+def edge_rate(speed):
+    """Piper 语速 1.0=正常；Edge 用 +x% / -x% 表示。"""
+    return f"{int(round((float(speed) - 1.0) * 100)):+d}%"
+
+
+def edge_tts(text, voice_id, speed, workdir):
+    """Edge TTS 在线配音，返回 (wav, words, dur)。
+    words: [{'text': 词, 'start': 秒, 'end': 秒}]（WordBoundary 事件）。"""
+    try:
+        import edge_tts
+    except ImportError as e:
+        raise RuntimeError(f"未安装 edge-tts（{e}），请装依赖或用离线音色")
+    mp3 = os.path.join(workdir, "edge_voice.mp3")
     wav = os.path.join(workdir, "voice.wav")
+    words = []
+
+    async def _run():
+        import asyncio  # noqa
+        comm = edge_tts.Communicate(text, voice_id, rate=edge_rate(speed))
+        with open(mp3, "wb") as f:
+            async for chunk in comm.stream():
+                if chunk["type"] == "audio":
+                    f.write(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    words.append({
+                        "text": chunk["text"],
+                        "start": chunk["offset"] / 10_000_000,
+                        "end": (chunk["offset"] + chunk["duration"]) / 10_000_000,
+                    })
+
+    import asyncio
+    asyncio.run(_run())
+    if not os.path.exists(mp3) or os.path.getsize(mp3) == 0:
+        raise RuntimeError("Edge TTS 未返回音频（可能网络不通）")
+    r = subprocess.run([FFMPEG, "-y", "-i", rel(mp3), "-ar", "44100",
+                        "-ac", "1", rel(wav)],
+                       capture_output=True, text=True, cwd=BASE,
+                       encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError("Edge 音频转码失败：" + (r.stderr or "")[-500:])
+    dur = probe_duration(wav)
+    words = [w for w in words if w["start"] < dur]
+    if not words:
+        raise RuntimeError("Edge TTS 未返回词级时间戳")
+    return wav, words, dur
+
+
+def fmt_ts(sec):
+    ms = int(round(sec * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def fmt_ass_ts(sec):
+    ms = int(round(sec * 100))
+    h, ms = divmod(ms, 360000)
+    m, ms = divmod(ms, 6000)
+    s, ms = divmod(ms, 100)
+    return f"{h}:{m:02d}:{s:02d}.{ms:02d}"
+
+
+def _ass_escape(s):
+    return s.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+
+
+def split_word_lines(words, max_chars=14):
+    """按句末标点或长度把词切成行，每行是一句字幕。"""
+    lines, cur = [], []
+    cur_len = 0
+    for w in words:
+        cur.append(w)
+        cur_len += len(w["text"])
+        end_punct = w["text"] and w["text"][-1] in "。！？；"
+        if end_punct or cur_len >= max_chars:
+            lines.append(cur)
+            cur, cur_len = [], 0
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def write_word_ass(words, dur, workdir, colors):
+    """逐词字幕（ASS karaoke）：已唱到的词变黄色高亮，未唱的是白色。
+    样式与现有整句字幕一致（位置/描边/字体）。"""
+    ass = os.path.join(workdir, "voice.ass")
+    header = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n"
+        "ScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+        "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Default,Noto Sans CJK SC,15,&H00FFFF,&HFFFFFF,&H80000000,"
+        "&H00000000,1,0,0,0,100,100,0,0,1,2,0,2,10,10,90,1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+        "Effect, Text\n"
+    )
+    events = []
+    for line in split_word_lines(words):
+        start = max(line[0]["start"] - 0.05, 0.0)
+        end = min(line[-1]["end"] + 0.15, dur)
+        if end <= start:
+            continue
+        parts = []
+        for w in line:
+            cs = max(1, int(round((w["end"] - w["start"]) * 100)))
+            parts.append("{\\k%d}%s" % (cs, _ass_escape(w["text"])))
+        events.append(
+            f"Dialogue: 0,{fmt_ass_ts(start)},{fmt_ass_ts(end)},Default,,0,0,0,,"
+            + "".join(parts))
+    with open(ass, "w", encoding="utf-8") as f:
+        f.write(header + "\n".join(events) + "\n")
+    return ass
+
+
+def write_sentence_srt(text, dur, workdir):
+    """整句字幕（SRT）：按句子均分时长，Piper 模式的回退方案。"""
     srt = os.path.join(workdir, "voice.srt")
+    sents = [s.strip() for s in re.split(r"(?<=[。！？])", text) if s.strip()]
+    total = sum(len(s) for s in sents) or 1
+    t, lines = 0.0, []
+    for i, s in enumerate(sents, 1):
+        seg = dur * len(s) / total
+        lines.append(f"{i}\n{fmt_ts(t)} --> {fmt_ts(t + seg)}\n{s}\n")
+        t += seg
+    with open(srt, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return srt
+
+
+def sentence_srt_from_words(words, dur, workdir):
+    """Edge 有词级时间戳时，整句字幕也按真实时间切（不用均分）。"""
+    srt = os.path.join(workdir, "voice.srt")
+    lines = []
+    for i, line in enumerate(split_word_lines(words), 1):
+        start = max(line[0]["start"] - 0.05, 0.0)
+        end = min(line[-1]["end"] + 0.15, dur)
+        if end <= start:
+            continue
+        text = "".join(w["text"] for w in line)
+        lines.append(f"{i}\n{fmt_ts(start)} --> {fmt_ts(end)}\n{text}\n")
+    with open(srt, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return srt
+
+
+def piper_tts(text, voice, speed, workdir):
+    wav = os.path.join(workdir, "voice.wav")
     model = os.path.join(BASE, "models", f"zh_CN-{voice}-medium.onnx")
     if not os.path.exists(model):
         model = os.path.join(BASE, "models", "zh_CN-huayan-medium.onnx")
@@ -237,29 +412,34 @@ def tts(text, voice, speed, workdir):
     if p.returncode != 0:
         print(p.stderr.decode("utf-8", "replace")[-2000:], flush=True)
         sys.exit(1)
-    r = subprocess.run(
-        [FFPROBE, "-v", "quiet", "-print_format", "json",
-         "-show_format", wav], capture_output=True, text=True,
-        encoding="utf-8", errors="replace")
-    dur = float(json.loads(r.stdout)["format"]["duration"])
-    sents = [s.strip() for s in re.split(r"(?<=[。！？])", text) if s.strip()]
-    total = sum(len(s) for s in sents) or 1
-    t, lines = 0.0, []
-    for i, s in enumerate(sents, 1):
-        seg = dur * len(s) / total
-        lines.append(f"{i}\n{fmt_ts(t)} --> {fmt_ts(t + seg)}\n{s}\n")
-        t += seg
-    with open(srt, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
-    return wav, srt, dur
+    return wav, probe_duration(wav)
 
 
-def fmt_ts(sec):
-    ms = int(round(sec * 1000))
-    h, ms = divmod(ms, 3600000)
-    m, ms = divmod(ms, 60000)
-    s, ms = divmod(ms, 1000)
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+def tts(text, voice, speed, workdir, word_subs="auto"):
+    """配音总入口。返回 (wav, 字幕路径, 时长, info)。
+    Edge 在线音色失败时自动回退 Piper 离线音色，并在 info['note'] 写明原因。"""
+    info = {"backend": "piper", "voice": voice, "note": ""}
+    if voice in EDGE_VOICES:
+        try:
+            wav, words, dur = edge_tts(text, voice, speed, workdir)
+            info.update(backend="edge", voice=voice)
+            if word_subs == "off":
+                sub = sentence_srt_from_words(words, dur, workdir)
+                info["note"] = "Edge 配音，整句字幕"
+            else:
+                sub = write_word_ass(words, dur, workdir, None)
+                info["note"] = "Edge 配音，逐词字幕"
+            return wav, sub, dur, info
+        except Exception as e:
+            info["note"] = f"Edge 配音失败（{e}），已回退 Piper 离线音色"
+            print(info["note"], flush=True)
+            voice = "huayan"
+    wav, dur = piper_tts(text, voice, speed, workdir)
+    sub = write_sentence_srt(text, dur, workdir)
+    info.update(backend="piper", voice=voice)
+    if not info["note"]:
+        info["note"] = "Piper 离线配音，整句字幕"
+    return wav, sub, dur, info
 
 
 # ---------- BGM ----------
@@ -325,7 +505,7 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name):
             f"x=(w-text_w)/2:y={y}")
 
 
-def assemble(media, voice_wav, srt, bgm, dur, out, workdir,
+def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry):
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
@@ -356,10 +536,17 @@ def assemble(media, voice_wav, srt, bgm, dur, out, workdir,
     if price:
         vchain += (f"[{cur}]{drawtext_filter(price, 'h-300', 36, 'white', colors['price'], workdir, 'price.txt')}[vp];")
         cur = "vp"
+    # 逐词字幕（.ass karaoke）：已唱的词用黄色高亮（PrimaryColour），
+    # 未唱的词白色（SecondaryColour）；整句字幕（.srt）保持原有白色。
+    if sub.lower().endswith(".ass"):
+        prim, sec = "&H00FFFF", "&HFFFFFF"
+    else:
+        prim, sec = colors["sub"], "&HFFFFFF"
     vchain += (
-        f"[{cur}]subtitles='{rel(srt)}':fontsdir={rel(FONTS_DIR)}:"
+        f"[{cur}]subtitles='{rel(sub)}':fontsdir={rel(FONTS_DIR)}:"
         f"force_style='FontName=Noto Sans CJK SC,FontSize=15,Bold=1,"
-        f"PrimaryColour={colors['sub']},OutlineColour=&H80000000,Outline=2,"
+        f"PrimaryColour={prim},SecondaryColour={sec},"
+        f"OutlineColour=&H80000000,Outline=2,"
         f"MarginV=90,Alignment=2'[vout]")
     tmp = os.path.join(workdir, "tmp_video.mp4")
     run([FFMPEG, "-y", *inputs, "-filter_complex", vchain,
@@ -371,6 +558,24 @@ def assemble(media, voice_wav, srt, bgm, dur, out, workdir,
          "[vo][bg]amix=inputs=2:duration=first:normalize=0[aout]",
          "-map", "0:v", "-map", "[aout]", "-c:v", "copy",
          "-c:a", "aac", "-shortest", rel(out)])
+
+
+def preview_voice(voice, out):
+    """生成一段音色试听 mp3（Edge 在线音色 / Piper 离线音色都可）。"""
+    text = "家人们，这家店我替你们先探过了，欢迎过来看看。"
+    workdir = os.path.join(BASE, ".preview-work")
+    os.makedirs(workdir, exist_ok=True)
+    if voice in EDGE_VOICES:
+        wav, _words, _dur = edge_tts(text, voice, 1.0, workdir)
+    else:
+        wav, _dur = piper_tts(text, voice, 1.0, workdir)
+    r = subprocess.run([FFMPEG, "-y", "-i", rel(wav), "-codec:a",
+                        "libmp3lame", "-q:a", "4", rel(out)],
+                       capture_output=True, text=True, cwd=BASE,
+                       encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        sys.exit("试听生成失败：" + (r.stderr or "")[-500:])
+    print("试听：", out, flush=True)
 
 
 def main():
@@ -386,7 +591,17 @@ def main():
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", default="成片.mp4")
     ap.add_argument("--workdir", default=".work")
+    ap.add_argument("--word-subs", default="auto",
+                    choices=["auto", "on", "off"],
+                    help="auto: Edge 用逐词字幕，Piper 用整句字幕")
+    ap.add_argument("--preview-voice", default="",
+                    help="只生成一段音色试听 mp3，不生成视频")
+    ap.add_argument("--preview-out", default="preview.mp3")
     a = ap.parse_args()
+
+    if a.preview_voice:
+        preview_voice(a.preview_voice, a.preview_out)
+        return
 
     os.makedirs(a.workdir, exist_ok=True)
     media = sorted(os.path.join(a.images, f) for f in os.listdir(a.images)
@@ -402,10 +617,11 @@ def main():
         json.dump({"titles": titles}, f, ensure_ascii=False)
     print("发布标题：", " | ".join(titles), flush=True)
 
-    wav, srt, dur = tts(script, a.voice, a.speed, a.workdir)
-    print(f"配音完成，时长 {dur:.1f}s", flush=True)
+    wav, sub, dur, tts_info = tts(script, a.voice, a.speed, a.workdir,
+                                  word_subs=a.word_subs)
+    print(f"配音完成，时长 {dur:.1f}s（{tts_info['note']}）", flush=True)
     bgm = pick_bgm(a.bgm, dur, a.workdir)
-    assemble(media, wav, srt, bgm, dur, a.out, a.workdir,
+    assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
              a.shop, a.price, a.industry)
     print("成片：", a.out, flush=True)
 

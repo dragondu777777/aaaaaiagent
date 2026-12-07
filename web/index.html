@@ -246,7 +246,13 @@
       <div class="step"><span class="n">3</span><span class="t">配音和音乐</span>
         <span class="hint">点播放可试听</span></div>
       <div class="lbl">选择音色</div>
+      <div class="lbl" style="color:var(--faint);font-size:12px">离线音色 · 本机生成</div>
       <div class="voices" id="voices"></div>
+      <div class="lbl mt" style="color:var(--faint);font-size:12px">在线音色（Edge）· 需联网，音色更多</div>
+      <div class="voices" id="edgeVoices"></div>
+      <div class="mt"><label style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub)">
+        <input type="checkbox" id="wordSubs" checked style="width:17px;height:17px;accent-color:var(--brand)">
+        逐词字幕（字跟着声音一个一个变亮；在线音色效果最好）</label></div>
       <div class="mt"><div class="lbl">语速</div>
         <div class="seg" id="speedSeg">
           <button type="button" data-v="0.9">稍慢</button>
@@ -293,7 +299,7 @@
     <div id="history"></div>
   </div>
 
-  <div class="foot">素材与成片只保存在本机，不上传云端<br>生成一条约 1 分钟，请勿关闭生成窗口</div>
+  <div class="foot">素材与成片只保存在本机，不上传云端<br>在线音色（Edge）需要联网；离线音色本机直接生成<br>生成一条约 1 分钟，请勿关闭生成窗口</div>
 </div>
 
 <div class="dock" id="dock">
@@ -346,26 +352,33 @@ async function init() {
     });
 
     const ventries = Object.entries(o.voices);
-    if (ventries.length && !(voice in o.voices)) voice = ventries[0][0];
-    $("voices").innerHTML = ventries.map(([k, v], idx) => {
-      const parts = String(v).split("·");
-      const nm = parts[1] || v, tg = parts[0] || "";
-      return `<div class="voice${k === voice ? " on" : ""}" data-v="${esc(k)}">
-        <span class="chk">${CHECK}</span>
-        <div class="av" style="background:${AV_COLORS[idx % AV_COLORS.length]}">${esc(nm.slice(0, 1))}</div>
-        <div class="nm">${esc(nm)}</div><div class="tg">${esc(tg)}</div>
-        <button type="button" class="play" data-p="${esc(k)}" aria-label="试听">${PLAY}</button>
-      </div>`;
-    }).join("");
-    document.querySelectorAll("#voices .voice").forEach(c => {
+    const eentries = Object.entries(o.edge_voices || {});
+    const allVoices = [...ventries, ...eentries];
+    if (allVoices.length && !allVoices.some(([k]) => k === voice)) voice = allVoices[0][0];
+    const renderVoices = (el, entries, offset) => {
+      $(el).innerHTML = entries.map(([k, v], idx) => {
+        const parts = String(v).split("·");
+        const nm = parts[1] || v, tg = parts[0] || "";
+        const style = (o.edge_voice_styles && o.edge_voice_styles[k]) || tg;
+        return `<div class="voice${k === voice ? " on" : ""}" data-v="${esc(k)}">
+          <span class="chk">${CHECK}</span>
+          <div class="av" style="background:${AV_COLORS[(offset + idx) % AV_COLORS.length]}">${esc(nm.slice(0, 1))}</div>
+          <div class="nm">${esc(nm)}</div><div class="tg">${esc(style)}</div>
+          <button type="button" class="play" data-p="${esc(k)}" aria-label="试听">${PLAY}</button>
+        </div>`;
+      }).join("");
+    };
+    renderVoices("voices", ventries, 0);
+    renderVoices("edgeVoices", eentries, ventries.length);
+    document.querySelectorAll(".voice").forEach(c => {
       c.onclick = e => {
         if (e.target.closest(".play")) return;
         voice = c.dataset.v;
-        document.querySelectorAll("#voices .voice").forEach(x =>
+        document.querySelectorAll(".voice").forEach(x =>
           x.classList.toggle("on", x.dataset.v === voice));
       };
     });
-    document.querySelectorAll("#voices .play").forEach(b => {
+    document.querySelectorAll(".voice .play").forEach(b => {
       b.onclick = e => { e.stopPropagation(); togglePreview(b.dataset.p, b); };
     });
 
@@ -541,6 +554,7 @@ $("go").onclick = async () => {
   fd.append("voice", voice);
   fd.append("speed", speed);
   fd.append("bgm", bgm);
+  fd.append("word_subs", $("wordSubs").checked ? "on" : "off");
   picked.forEach(f => fd.append("media", f));
   let id;
   try {
