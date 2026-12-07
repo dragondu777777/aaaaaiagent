@@ -607,6 +607,11 @@
           <span id="recState" style="font-size:12px;color:var(--faint)"></span>
         </div>
         <div class="row">
+          <button type="button" class="btn-sec" id="recAppBtn">用手机录音机录一段</button>
+          <input type="file" id="recInput" accept="audio/*" capture style="display:none">
+          <span style="font-size:12px;color:var(--faint)">点录音没反应？现在是 http 局域网地址，浏览器不让网页直接录音：用手机自带录音机录一段，再点“创建音色”就行。</span>
+        </div>
+        <div class="row">
           <input type="file" id="cloneFile" accept="audio/*,video/*" style="font-size:13px">
         </div>
         <div class="row">
@@ -1419,21 +1424,28 @@ let mediaRec = null, recChunks = [], recStream = null, recTimer = null, recSecs 
 const fmtRec = s => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 async function startRecording() {
   if (mediaRec && mediaRec.state === "recording") return stopRecording();
+  if (window.isSecureContext === false) {
+    const m = "现在是 http 局域网地址，浏览器不让网页直接录音。请用“用手机录音机录一段”录好再上传，或用上面“选音频/视频文件”上传一段录音。";
+    showErr(m); $("cloneMsg").textContent = m; return;
+  }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showErr("这个浏览器不支持录音，请换手机自带浏览器打开"); return;
+    const m = "这个浏览器不支持网页录音（可能是在微信里打开的），请用手机自带浏览器打开，或用“用手机录音机录一段”录好再上传。";
+    showErr(m); $("cloneMsg").textContent = m; return;
   }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({audio: true});
   } catch (e) {
-    showErr("录音需要麦克风权限，请在浏览器设置里允许后重试"); return;
+    const m = "录音需要麦克风权限，请在浏览器设置里允许后重试；不行就用“用手机录音机录一段”录好再上传。";
+    showErr(m); $("cloneMsg").textContent = m; return;
   }
   recStream = stream; recChunks = []; recBlob = null;
   try {
     mediaRec = new MediaRecorder(stream);
   } catch (e) {
     stream.getTracks().forEach(t => t.stop());
-    showErr("这个浏览器不支持录音，请换手机自带浏览器打开"); return;
+    const m = "这个浏览器不支持录音，请用“用手机录音机录一段”录好再上传。";
+    showErr(m); $("cloneMsg").textContent = m; return;
   }
   mediaRec.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
   mediaRec.onstop = () => {
@@ -1493,8 +1505,14 @@ $("recBtn").onclick = () => {
   if (mediaRec && mediaRec.state === "recording") stopRecording();
   else startRecording();
 };
+let pickedRecFile = null;
+$("recAppBtn").onclick = () => $("recInput").click();
+$("recInput").onchange = () => {
+  const f = $("recInput").files[0];
+  if (f) { pickedRecFile = f; recBlob = null; $("cloneMsg").textContent = "已选录音：" + f.name + "，点“创建音色”"; }
+};
 $("cloneBtn").onclick = () => {
-  const f = $("cloneFile").files[0];
+  const f = pickedRecFile || $("cloneFile").files[0];
   if (f) return createClone(f, f.name);
   if (recBlob) {
     if (recSecs < 10) { $("cloneMsg").textContent = "录音不到 10 秒，克隆效果不好，再录一段"; return; }
@@ -1504,7 +1522,7 @@ $("cloneBtn").onclick = () => {
 };
 $("cloneFile").onchange = () => {
   const f = $("cloneFile").files[0];
-  if (f) { recBlob = null; $("cloneMsg").textContent = "已选文件：" + f.name + "，点“创建音色”"; }
+  if (f) { pickedRecFile = null; recBlob = null; $("cloneMsg").textContent = "已选文件：" + f.name + "，点“创建音色”"; }
 };
 
 $("again").onclick = () => location.reload();
