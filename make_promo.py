@@ -853,7 +853,9 @@ def cosyvoice_clone_voice(audio_path, name, workdir):
     body = {"model": "voice-enrollment",
             "input": {"action": "create_voice",
                       "target_model": COSY_MODEL,
-                      "prefix": (name or "我的声音")[:20],
+                      # prefix 只能是英文字母和数字（阿里云接口校验），
+                      # 不能用中文名字；显示名存在本地 voices.json 里，不受影响。
+                      "prefix": "clone%d" % int(time.time()),
                       "audio": data_uri}}
     resp = requests.post(url, headers=headers, json=body, timeout=120)
     if resp.status_code != 200:
