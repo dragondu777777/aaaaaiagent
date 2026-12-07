@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -28,6 +29,10 @@ PROFILES_PATH = os.path.join(BASE, "profiles.json")
 VENV_PY = sys.executable
 PIPELINE = os.path.join(ROOT, "make_promo.py")
 PORT = int(os.environ.get("PORT", "8765"))
+HTTPS_PORT = int(os.environ.get("HTTPS_PORT", "8443"))
+CERT_PATH = os.path.join(BASE, "cert.pem")
+KEY_PATH = os.path.join(BASE, "key.pem")
+CERT_IP_PATH = os.path.join(BASE, "cert_ip.txt")
 MAX_MEDIA = 8
 MIN_MEDIA = 3
 MAX_BODY = 200 * 1024 * 1024
@@ -942,10 +947,143 @@ def lan_ip():
         return "127.0.0.1"
 
 
+# ---------- HTTPS 自签证书（手机直接录音用） ----------
+# 浏览器只在安全上下文里放行 getUserMedia/MediaRecorder。局域网 IP
+# 的 http 不算安全上下文，唯一的办法是 https + 自签证书：手机第一
+# 次打开会弹“连接不是私密连接”，点“高级→继续前往”一次即可。
+# 证书只在启动时按需生成，IP 变了自动重生成；证书/私钥不进 Git。
+def _cert_sans_ok(cert_path, ip):
+    """证书是否可用：存在、未过期、SAN 里含当前局域网 IP 和 127.0.0.1。
+    有 cryptography 时验 SAN，没有时只看 cert_ip.txt 的记录。"""
+    if not (os.path.exists(cert_path) and os.path.exists(KEY_PATH)):
+        return False
+    try:
+        from cryptography import x509
+        with open(cert_path, "rb") as f:
+            cert = x509.load_pem_x509_certificate(f.read())
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if cert.not_valid_after_utc < now:
+            return False
+        try:
+            san = cert.extensions.get_extension_for_class(
+                x509.SubjectAlternativeName).value
+            ips = {str(v) for v in san.get_values_for_type(x509.IPAddress)}
+            return ip in ips and "127.0.0.1" in ips
+        except x509.ExtensionNotFound:
+            return False
+    except ImportError:
+        try:
+            with open(CERT_IP_PATH, encoding="utf-8") as f:
+                return f.read().strip() == ip
+        except OSError:
+            return False
+    except Exception:  # noqa
+        return False
+
+
+def _gen_cert_cryptography(ip):
+    """cryptography 库生成自签证书（RSA 2048，SAN 含局域网 IP /
+    127.0.0.1 / localhost，有效期 1 年）。"""
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import datetime
+    import ipaddress
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ip)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder()
+            .subject_name(subject).issuer_name(subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=365))
+            .add_extension(x509.SubjectAlternativeName([
+                x509.IPAddress(ipaddress.ip_address(ip)),
+                x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                x509.DNSName("localhost")]), critical=False)
+            .sign(key, hashes.SHA256()))
+    with open(KEY_PATH, "wb") as f:
+        f.write(key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption()))
+    with open(CERT_PATH, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+    with open(CERT_IP_PATH, "w", encoding="utf-8") as f:
+        f.write(ip)
+    return True
+
+
+def _gen_cert_openssl(ip):
+    """备用：系统 openssl 命令行生成自签证书（要求 openssl 1.1.1+）。"""
+    openssl = shutil.which("openssl")
+    if not openssl:
+        return False
+    san = f"subjectAltName=IP:{ip},IP:127.0.0.1,DNS:localhost"
+    r = subprocess.run(
+        [openssl, "req", "-x509", "-newkey", "rsa:2048",
+         "-keyout", KEY_PATH, "-out", CERT_PATH, "-days", "365",
+         "-nodes", "-subj", f"/CN={ip}", "-addext", san],
+        capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return False
+    with open(CERT_IP_PATH, "w", encoding="utf-8") as f:
+        f.write(ip)
+    return True
+
+
+def ensure_https_cert(ip):
+    """启动时确保自签证书就绪：已存在且 SAN 含当前 IP 就复用，
+    否则重新生成。返回 (ok, 方式说明)。"""
+    if _cert_sans_ok(CERT_PATH, ip):
+        return True, "复用已有证书"
+    for name, gen in (("cryptography", _gen_cert_cryptography),
+                      ("openssl", _gen_cert_openssl)):
+        try:
+            if gen(ip):
+                return True, f"已生成自签证书（{name}）"
+        except Exception:  # noqa
+            continue
+    return False, ("没有 cryptography 也没有 openssl，无法生成自签证书："
+                   "请把 cryptography 依赖包合并进 python\\Lib\\"
+                   "site-packages 后重启")
+
+
+def serve_https(ip):
+    """HTTPS 服务跑在独立线程，与 HTTP 共用同一个 Handler。"""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(CERT_PATH, KEY_PATH)
+    httpd = ThreadingHTTPServer(("0.0.0.0", HTTPS_PORT), Handler)
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    try:
+        httpd.serve_forever()
+    except OSError as e:
+        print(f"HTTPS 启动失败：{HTTPS_PORT} 端口已被占用（{e}），"
+              "http 照常用，手机直接录音暂不可用。", flush=True)
+
+
 if __name__ == "__main__":
     os.makedirs(JOBS_DIR, exist_ok=True)
+    ip = lan_ip()
     print(f"本地打开：  http://127.0.0.1:{PORT}", flush=True)
-    print(f"手机打开：  http://{lan_ip()}:{PORT}（手机和电脑连同一个 Wi-Fi）", flush=True)
+    print(f"手机打开：  http://{ip}:{PORT}（手机和电脑连同一个 Wi-Fi）",
+          flush=True)
+    cert_ok, cert_msg = ensure_https_cert(ip)
+    if cert_ok:
+        print(f"手机录音：  https://{ip}:{HTTPS_PORT}（{cert_msg}）",
+              flush=True)
+        print("  手机录音请用上面这个 https 地址打开；第一次会提示"
+              "“连接不是私密连接”，点“高级→继续前往”即可。",
+              flush=True)
+        threading.Thread(target=serve_https, args=(ip,),
+                         daemon=True).start()
+    else:
+        print(f"HTTPS 未启动：{cert_msg}", flush=True)
+        print("  不影响 http 正常用；录音请继续用“手机录音机录一段”上传。",
+              flush=True)
     try:
         ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
     except OSError as e:

@@ -609,7 +609,7 @@
         <div class="row">
           <button type="button" class="btn-sec" id="recAppBtn">用手机录音机录一段</button>
           <input type="file" id="recInput" accept="audio/*" capture style="display:none">
-          <span style="font-size:12px;color:var(--faint)">点录音没反应？现在是 http 局域网地址，浏览器不让网页直接录音：用手机自带录音机录一段，再点“创建音色”就行。</span>
+          <span id="recHttpHint" style="font-size:12px;color:var(--faint)">想直接在网页里录音，请用 https 地址打开本页（黑窗口里有 https 开头的“手机录音”地址，第一次点“高级→继续前往”），或继续用手机录音机录好再上传。</span>
         </div>
         <div class="row">
           <input type="file" id="cloneFile" accept="audio/*,video/*" style="font-size:13px">
@@ -1425,7 +1425,9 @@ const fmtRec = s => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s
 async function startRecording() {
   if (mediaRec && mediaRec.state === "recording") return stopRecording();
   if (window.isSecureContext === false) {
-    const m = "现在是 http 局域网地址，浏览器不让网页直接录音。请用“用手机录音机录一段”录好再上传，或用上面“选音频/视频文件”上传一段录音。";
+    const m = "现在是 http 地址，浏览器不让网页直接录音。请用 https://"
+      + location.hostname + ":8443 打开本页录音（第一次点“高级→继续前往”），"
+      + "或用“用手机录音机录一段”录好再上传。";
     showErr(m); $("cloneMsg").textContent = m; return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -1471,6 +1473,21 @@ function stopRecording() {
   if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
   $("recBtn").textContent = "开始录音";
 }
+// 录音区提示：https 下直接录音可用，隐藏 http 引导；http 局域网下
+// 给出精确的 https 地址（端口 8443），本机 localhost 打开时也隐藏。
+(function () {
+  const hint = $("recHttpHint");
+  if (!hint) return;
+  const host = location.hostname;
+  if (window.isSecureContext || host === "localhost"
+      || host === "127.0.0.1" || !host) {
+    hint.style.display = "none";
+    return;
+  }
+  hint.textContent = "想直接在网页里录音，请用 https://" + host
+    + ":8443 打开本页（第一次点“高级→继续前往”），"
+    + "或继续用手机录音机录好再上传。";
+})();
 async function postJson(url, obj) {
   let r;
   try {

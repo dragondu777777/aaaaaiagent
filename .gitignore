@@ -12,3 +12,6 @@ __pycache__/
 demo.mp4
 web/voices.json
 web/clone_tmp/
+web/cert.pem
+web/key.pem
+web/cert_ip.txt
