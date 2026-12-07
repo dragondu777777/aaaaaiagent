@@ -42,6 +42,36 @@ if not os.path.exists(FONT_FILE):
     FONTS_DIR = os.path.dirname(FONT_FILE)
 
 
+# ---------- espeak-ng 数据定位（Piper 华燕等 espeak 型音色必需） ----------
+# 根因：华燕模型的 phoneme_type 是 "espeak"。v3 优先用 Python piper_tts 模块，
+# 它自带的 espeak-ng 在 Windows 上不认传进去的路径，只认编译期写死的路径
+# （如 D:/a/piper1-gpl/.../espeak-ng-data），导致 phontab 找不到、配音失败。
+# v1 只用包内 piper.exe（能找到身边自带的 espeak-ng-data），所以没出问题。
+# 只有 ESPEAK_DATA_PATH 环境变量能可靠地把 espeak-ng 指到随包带的数据目录。
+def _find_espeak_data():
+    cands = []
+    env = os.environ.get("ESPEAK_DATA_PATH")
+    if env:
+        cands.append(env)
+    cands.append(os.path.join(BASE, "bin", "piper", "espeak-ng-data"))
+    try:
+        spec = importlib.util.find_spec("piper_tts")
+        if spec and spec.submodule_search_locations:
+            cands.append(os.path.join(
+                list(spec.submodule_search_locations)[0], "espeak-ng-data"))
+    except Exception:
+        pass
+    for c in cands:
+        if c and os.path.isfile(os.path.join(c, "phontab")):
+            return os.path.abspath(c)
+    return None
+
+
+ESPEAK_DATA_DIR = _find_espeak_data()
+if ESPEAK_DATA_DIR:
+    os.environ["ESPEAK_DATA_PATH"] = ESPEAK_DATA_DIR
+
+
 def rel(path):
     """转成相对 BASE 的正斜杠路径，避免 ffmpeg 滤镜里的盘符冒号/反斜杠问题。"""
     return os.path.relpath(os.path.abspath(path), BASE).replace("\\", "/")
@@ -227,14 +257,54 @@ def write_script_and_titles(shop, need, industry, price, address):
 
 
 # ---------- 配音 ----------
-def piper_cmd():
-    """优先用 Python 模块版 piper（支持全部音色），其次包内 piper.exe。"""
-    for mod in ("piper_tts", "piper"):
-        if importlib.util.find_spec(mod):
-            return [sys.executable, "-m", mod]
-    if os.path.exists(PIPER_EXE):
-        return [PIPER_EXE]
-    return [sys.executable, "-m", "piper"]
+def _model_phoneme_type(voice):
+    """读模型配置，看是 espeak 型还是 pinyin(g2pW) 型。"""
+    cfg = os.path.join(BASE, "models", f"zh_CN-{voice}-medium.onnx.json")
+    try:
+        with open(cfg, encoding="utf-8") as f:
+            return json.load(f).get("espeak", {}).get("phoneme_type", "")
+    except Exception:
+        return ""
+
+
+def piper_backends(voice):
+    """Piper 候选后端（标签，命令），按顺序试。
+    espeak 型音色（华燕）优先用包内 piper.exe——v1 已在 Windows 上验证能找到
+    身边的 espeak-ng-data；pinyin 型音色（超文/小雅）优先用 Python 模块（g2pW 注音）。"""
+    mod = None
+    for m in ("piper_tts", "piper"):
+        if importlib.util.find_spec(m):
+            mod = ("piper_tts 模块", [sys.executable, "-m", m])
+            break
+    exe = ("piper.exe", [PIPER_EXE]) if os.path.exists(PIPER_EXE) else None
+    if _model_phoneme_type(voice) == "espeak":
+        order = [c for c in (exe, mod) if c]
+    else:
+        order = [c for c in (mod, exe) if c]
+    if not order:
+        order = [("piper_tts 模块", [sys.executable, "-m", "piper"])]
+    return order
+
+
+def wav_has_audio(path):
+    """检查配音文件是不是真的有声音：时长 + 音量检测。
+    返回 (ok, 说明)。"""
+    try:
+        dur = probe_duration(path)
+    except Exception as e:
+        return False, f"读不到音频时长（{e}）"
+    if dur <= 0.1:
+        return False, f"音频过短（{dur:.2f}s）"
+    r = subprocess.run(
+        [FFMPEG, "-i", rel(path), "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, cwd=BASE,
+        encoding="utf-8", errors="replace")
+    m = re.search(r"mean_volume:\s*(\S+)\s*dB", r.stderr or "")
+    if not m:
+        return False, "测不到音量"
+    if m.group(1) == "-inf":
+        return False, "音频是静音（mean_volume -inf）"
+    return True, f"时长 {dur:.1f}s，mean_volume {m.group(1)} dB"
 
 
 def probe_duration(path):
@@ -288,7 +358,12 @@ def edge_tts(text, voice_id, speed, workdir):
     dur = probe_duration(wav)
     words = [w for w in words if w["start"] < dur]
     if not words:
-        raise RuntimeError("Edge TTS 未返回词级时间戳")
+        # 词级时间戳缺失只降级字幕，不丢音频（之前这里直接报错，
+        # 把好好的音频扔掉再回退 Piper，是“没声音”的帮凶之一）。
+        print("Edge TTS 未返回词级时间戳，音频保留，字幕改用整句", flush=True)
+    ok, why = wav_has_audio(wav)
+    if not ok:
+        raise RuntimeError(f"Edge TTS 返回的音频不可用（{why}）")
     return wav, words, dur
 
 
@@ -396,23 +471,52 @@ def sentence_srt_from_words(words, dur, workdir):
 
 
 def piper_tts(text, voice, speed, workdir):
+    """Piper 离线配音。候选后端按顺序试，全部失败才报错（不静默出无声视频）。
+    返回 (wav, 时长)。"""
     wav = os.path.join(workdir, "voice.wav")
     model = os.path.join(BASE, "models", f"zh_CN-{voice}-medium.onnx")
     if not os.path.exists(model):
         model = os.path.join(BASE, "models", "zh_CN-huayan-medium.onnx")
     length_scale = 1.0 / max(float(speed), 0.1)
-    cmd = piper_cmd() + ["-m", rel(model), "-f", rel(wav),
-                         "--length-scale", f"{length_scale:.3f}"]
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    if ESPEAK_DATA_DIR:
+        env["ESPEAK_DATA_PATH"] = ESPEAK_DATA_DIR
     hf_home = os.path.join(BASE, ".hf-cache")
     if os.path.isdir(hf_home):
         env["HF_HOME"] = hf_home
-    p = subprocess.run(cmd, input=text.encode("utf-8"),
-                       capture_output=True, cwd=BASE, env=env)
-    if p.returncode != 0:
-        print(p.stderr.decode("utf-8", "replace")[-2000:], flush=True)
-        sys.exit(1)
-    return wav, probe_duration(wav)
+    errors = []
+    for label, cmd in piper_backends(voice):
+        if os.path.exists(wav):
+            os.remove(wav)
+        p = subprocess.run(
+            cmd + ["-m", rel(model), "-f", rel(wav),
+                   "--length-scale", f"{length_scale:.3f}"],
+            input=text.encode("utf-8"), capture_output=True,
+            cwd=BASE, env=env)
+        if p.returncode != 0:
+            err = p.stderr.decode("utf-8", "replace")[-800:]
+            errors.append(f"[{label}] 退出码 {p.returncode}：{err}")
+            print(f"Piper 后端 {label} 失败，换下一个试", flush=True)
+            continue
+        ok, why = wav_has_audio(wav)
+        if not ok:
+            errors.append(f"[{label}] 配音文件{why}")
+            print(f"Piper 后端 {label} 出了无声文件，换下一个试", flush=True)
+            continue
+        print(f"Piper 配音成功（{label}，{why}）", flush=True)
+        return wav, probe_duration(wav)
+    hint = ""
+    joined = "\n".join(errors)
+    if "espeak" in joined.lower() or "phontab" in joined.lower():
+        hint = (f"espeak 数据目录已定位：{ESPEAK_DATA_DIR}。"
+                if ESPEAK_DATA_DIR else
+                "没找到 espeak-ng-data（bin\\piper\\espeak-ng-data 或 "
+                "piper_tts 自带数据）。")
+        hint += "请确认 bin 文件夹完整，或重装 v3 完整包。"
+    else:
+        hint = "请把完整报错（run.log / 自检日志.txt）发回来定位。"
+    raise RuntimeError(
+        "Piper 配音失败（全部后端都试过）：\n" + joined + f"\n{hint}")
 
 
 def tts(text, voice, speed, workdir, word_subs="auto"):
@@ -423,17 +527,22 @@ def tts(text, voice, speed, workdir, word_subs="auto"):
         try:
             wav, words, dur = edge_tts(text, voice, speed, workdir)
             info.update(backend="edge", voice=voice)
-            if word_subs == "off":
-                sub = sentence_srt_from_words(words, dur, workdir)
-                info["note"] = "Edge 配音，整句字幕"
-            else:
+            if words and word_subs != "off":
                 sub = write_word_ass(words, dur, workdir, None)
                 info["note"] = "Edge 配音，逐词字幕"
+            elif words:
+                sub = sentence_srt_from_words(words, dur, workdir)
+                info["note"] = "Edge 配音，整句字幕（按词级时间切句）"
+            else:
+                # 有音频、没词级时间戳：音频照用，字幕改整句，不回退 Piper。
+                sub = write_sentence_srt(text, dur, workdir)
+                info["note"] = "Edge 配音成功，词级时间戳缺失，改用整句字幕"
             return wav, sub, dur, info
         except Exception as e:
             info["note"] = f"Edge 配音失败（{e}），已回退 Piper 离线音色"
             print(info["note"], flush=True)
             voice = "huayan"
+    # Piper 失败直接抛错：不要出一条无声成片，调用方会把原因写进日志/页面。
     wav, dur = piper_tts(text, voice, speed, workdir)
     sub = write_sentence_srt(text, dur, workdir)
     info.update(backend="piper", voice=voice)
@@ -565,10 +674,17 @@ def preview_voice(voice, out):
     text = "家人们，这家店我替你们先探过了，欢迎过来看看。"
     workdir = os.path.join(BASE, ".preview-work")
     os.makedirs(workdir, exist_ok=True)
-    if voice in EDGE_VOICES:
-        wav, _words, _dur = edge_tts(text, voice, 1.0, workdir)
-    else:
-        wav, _dur = piper_tts(text, voice, 1.0, workdir)
+    out_dir = os.path.dirname(os.path.abspath(out))
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    try:
+        if voice in EDGE_VOICES:
+            wav, _words, _dur = edge_tts(text, voice, 1.0, workdir)
+        else:
+            wav, _dur = piper_tts(text, voice, 1.0, workdir)
+    except Exception as e:
+        # 试听不回退别的音色（会放错声音），直接报清原因。
+        sys.exit(f"试听失败（{voice}）：{e}")
     r = subprocess.run([FFMPEG, "-y", "-i", rel(wav), "-codec:a",
                         "libmp3lame", "-q:a", "4", rel(out)],
                        capture_output=True, text=True, cwd=BASE,
@@ -617,12 +733,24 @@ def main():
         json.dump({"titles": titles}, f, ensure_ascii=False)
     print("发布标题：", " | ".join(titles), flush=True)
 
-    wav, sub, dur, tts_info = tts(script, a.voice, a.speed, a.workdir,
-                                  word_subs=a.word_subs)
+    try:
+        wav, sub, dur, tts_info = tts(script, a.voice, a.speed, a.workdir,
+                                      word_subs=a.word_subs)
+    except Exception as e:
+        # 配音失败不继续合成：宁可明确报错，也不出无声成片。
+        sys.exit(f"配音失败，无法生成带声音的成片：{e}")
     print(f"配音完成，时长 {dur:.1f}s（{tts_info['note']}）", flush=True)
     bgm = pick_bgm(a.bgm, dur, a.workdir)
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
              a.shop, a.price, a.industry)
+    # 成片兜底检查：必须有音频轨，否则明确报错。
+    r = subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "a",
+         "-show_entries", "stream=codec_type", "-of", "csv=p=0",
+         rel(a.out)], capture_output=True, text=True, cwd=BASE,
+        encoding="utf-8", errors="replace")
+    if "audio" not in (r.stdout or ""):
+        sys.exit("成片没有音频轨，生成失败（配音或混音环节出问题，见上方日志）")
     print("成片：", a.out, flush=True)
 
 

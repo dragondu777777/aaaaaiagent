@@ -10,3 +10,7 @@
 - 字幕：Edge 音色默认逐词字幕（字跟着声音逐词变亮），Piper 音色为整句字幕
 - Edge TTS 依赖：Windows 便携包需把 edge-tts 依赖装进 python\Lib\site-packages
   （edge-tts 及其依赖 aiohttp 等；见“edge-tts依赖包.zip”，解压覆盖即可；或在该 Python 下运行 pip install edge-tts）
+- 配音失败保护：Edge 有音频、没词级时间戳时照用音频、只降级字幕；Piper 全部后端失败时
+  明确报错、不出无声成片；成片生成后会检查有没有音频轨。华燕是 espeak 型音色，
+  程序会自动把 ESPEAK_DATA_PATH 指到随包带的 espeak-ng-data（bin\piper\ 下）。
+- 自检.bat 会逐个测 Edge 在线配音、Piper 三个音色和一条完整生成，每步写通过/失败进自检日志.txt
