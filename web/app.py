@@ -24,6 +24,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE)
 JOBS_DIR = os.path.join(BASE, "jobs")
 PROFILE_PATH = os.path.join(BASE, "profile.json")
+PROFILES_PATH = os.path.join(BASE, "profiles.json")
 VENV_PY = sys.executable
 PIPELINE = os.path.join(ROOT, "make_promo.py")
 PORT = int(os.environ.get("PORT", "8765"))
@@ -104,14 +105,115 @@ def list_history():
     return items[:30]
 
 
-def load_profile():
-    if os.path.exists(PROFILE_PATH):
+def load_profiles():
+    """多档案：{"profiles": [...], "default_id": "..."|None}。
+    每条档案只有 4 个字段：id / industry（一级）/ sub（二级，手填）/
+    shop（店名）/ location（位置）。价格和需求不进档案。
+    迁移：本地只有旧版单档案 profile.json 时，自动转成一条档案并设为
+    默认（价格/需求字段直接丢弃，不报错），不删除旧文件。"""
+    data = {"profiles": [], "default_id": None}
+    existed = os.path.exists(PROFILES_PATH)
+    if existed:
+        try:
+            with open(PROFILES_PATH, encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                data["profiles"] = [p for p in raw.get("profiles", [])
+                                    if isinstance(p, dict)]
+                data["default_id"] = raw.get("default_id")
+        except Exception:
+            pass
+    # 迁移只跑一次：profiles.json 从未存在过、且有旧版单档案时才转；
+    # 否则用户删光档案后旧 profile.json 会每次加载都把档案复活。
+    if not existed and os.path.exists(PROFILE_PATH):
         try:
             with open(PROFILE_PATH, encoding="utf-8") as f:
-                return json.load(f)
+                old = json.load(f)
+            if isinstance(old, dict) and str(old.get("shop") or "").strip():
+                prof = {
+                    "id": uuid.uuid4().hex[:8],
+                    "industry": old.get("industry") or "餐饮",
+                    "sub": str(old.get("sub") or "").strip(),
+                    "shop": str(old.get("shop") or "").strip(),
+                    "location": str(old.get("address")
+                                    or old.get("location") or "").strip(),
+                }
+                if prof["industry"] not in INDUSTRIES:
+                    prof["industry"] = "餐饮"
+                data = {"profiles": [prof], "default_id": prof["id"]}
+                save_profiles(data)
         except Exception:
-            return {}
-    return {}
+            pass
+    # 兜底：默认 id 必须指向一条真实存在的档案
+    ids = {p.get("id") for p in data["profiles"]}
+    if data["default_id"] not in ids:
+        data["default_id"] = data["profiles"][0]["id"] \
+            if data["profiles"] else None
+    return data
+
+
+def save_profiles(data):
+    data = {"profiles": data.get("profiles", []),
+            "default_id": data.get("default_id")}
+    with open(PROFILES_PATH, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    return data
+
+
+def default_profile():
+    """默认档案（没有时返回 None）。"""
+    data = load_profiles()
+    for p in data["profiles"]:
+        if p.get("id") == data["default_id"]:
+            return p
+    return None
+
+
+def load_profile():
+    """兼容老接口：返回默认档案的老字段形状
+    {shop, industry, sub, address(=location), location, price:"", need:""}。"""
+    p = default_profile()
+    if not p:
+        return {}
+    return {"shop": p.get("shop", ""), "industry": p.get("industry", ""),
+            "sub": p.get("sub", ""), "address": p.get("location", ""),
+            "location": p.get("location", ""), "price": "", "need": ""}
+
+
+def _clean_profile_fields(data):
+    return {
+        "industry": str(data.get("industry") or "餐饮").strip(),
+        "sub": str(data.get("sub") or "").strip()[:60],
+        "shop": str(data.get("shop") or "").strip()[:60],
+        "location": str(data.get("location")
+                         or data.get("address") or "").strip()[:120],
+    }
+
+
+def save_profile(data):
+    """兼容老接口：把传来的单档案写成默认档案（价格/需求直接丢弃）。
+    shop 为空表示删除默认档案。"""
+    data = load_profiles()
+    fields = _clean_profile_fields(data if isinstance(data, dict) else {})
+    if not fields["shop"]:
+        if data["default_id"]:
+            data["profiles"] = [p for p in data["profiles"]
+                                if p.get("id") != data["default_id"]]
+            data["default_id"] = (data["profiles"][0]["id"]
+                                  if data["profiles"] else None)
+            save_profiles(data)
+        return {}
+    if fields["industry"] not in INDUSTRIES:
+        fields["industry"] = "餐饮"
+    cur = default_profile()
+    if cur:
+        cur.update(fields)
+    else:
+        cur = {"id": uuid.uuid4().hex[:8], **fields}
+        data["profiles"].append(cur)
+    data["default_id"] = cur["id"]
+    save_profiles(data)
+    return load_profile()
 
 
 def _ffprobe():
@@ -146,14 +248,6 @@ def _remove_quiet(path):
             os.remove(path)
     except OSError:
         pass
-
-
-def save_profile(data):
-    keep = {k: str(data.get(k, ""))[:120]
-            for k in ("shop", "industry", "price", "address", "need")}
-    with open(PROFILE_PATH, "w", encoding="utf-8") as f:
-        json.dump(keep, f, ensure_ascii=False)
-    return keep
 
 
 # ---------- 极简 multipart 解析（标准库） ----------
@@ -389,6 +483,8 @@ class Handler(BaseHTTPRequestHandler):
                     {"error": f"{vname}试听失败（{last_err}），"
                               "可先用离线音色，或稍后重试"}, 503)
             return self.send_json({"error": "not found"}, 404)
+        if path == "/api/profiles":
+            return self.send_json(load_profiles())
         if path == "/api/profile":
             return self.send_json(load_profile())
         if path == "/api/history":
@@ -420,6 +516,50 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/profiles":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            action = str(data.get("action") or "").strip()
+            store = load_profiles()
+            profiles = store["profiles"]
+            if action == "create":
+                fields = _clean_profile_fields(data)
+                if not fields["shop"]:
+                    return self.send_json({"error": "请填写店名"}, 400)
+                if fields["industry"] not in INDUSTRIES:
+                    return self.send_json({"error": "行业不对"}, 400)
+                prof = {"id": uuid.uuid4().hex[:8], **fields}
+                profiles.append(prof)
+                store["default_id"] = prof["id"]  # 新建即设为默认
+                return self.send_json(save_profiles(store))
+            if action in ("update", "delete", "set_default"):
+                pid = str(data.get("id") or "")
+                target = next((p for p in profiles
+                               if p.get("id") == pid), None)
+                if not target:
+                    return self.send_json({"error": "档案不存在"}, 404)
+                if action == "update":
+                    fields = _clean_profile_fields(data)
+                    if not fields["shop"]:
+                        return self.send_json({"error": "请填写店名"}, 400)
+                    if fields["industry"] not in INDUSTRIES:
+                        return self.send_json({"error": "行业不对"}, 400)
+                    target.update(fields)
+                elif action == "delete":
+                    profiles[:] = [p for p in profiles
+                                   if p.get("id") != pid]
+                    if store["default_id"] == pid:
+                        store["default_id"] = (profiles[0]["id"]
+                                               if profiles else None)
+                else:  # set_default：同一时间只有一个默认
+                    store["default_id"] = pid
+                return self.send_json(save_profiles(store))
+            return self.send_json({"error": "未知操作"}, 400)
         if path == "/api/profile":
             body = self.read_body()
             if body is None:
@@ -443,16 +583,23 @@ class Handler(BaseHTTPRequestHandler):
         def f(key, default=""):
             return (fields.get(key) or default).strip()
 
+        # 生成用默认档案：店名/行业/位置自动带入；二级行业拼进需求，
+        # 让文案里体现具体品类（如“主营火锅”）；一级行业决定用哪个模板。
+        prof = default_profile()
+        sub = f("sub") or (prof or {}).get("sub", "")
         params = {
-            "shop": f("shop"),
+            "shop": f("shop") or (prof or {}).get("shop", ""),
             "need": f("need"),
-            "industry": f("industry", "餐饮"),
+            "industry": (prof or {}).get("industry")
+                        or f("industry", "餐饮"),
             "price": f("price"),
-            "address": f("address"),
+            "address": (prof or {}).get("location", "") or f("address"),
             "voice": f("voice", "huayan"),
             "bgm": f("bgm", "light"),
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
         }
+        if sub and sub not in params["need"]:
+            params["need"] = f"主营{sub}。" + params["need"]
         try:
             params["speed"] = min(max(float(f("speed", "1.0")), 0.7), 1.5)
         except ValueError:
@@ -465,17 +612,13 @@ class Handler(BaseHTTPRequestHandler):
             params["bgm"] = "light"
         media = [x for x in files if x[0] in ("images", "media")]
         if not params["shop"]:
-            return self.send_json({"error": "请填写店名"}, 400)
+            return self.send_json(
+                {"error": "还没有默认档案，请先去档案库新增并设为默认"}, 400)
         if not params["need"]:
             return self.send_json({"error": "请填写一句话需求"}, 400)
         if not (MIN_MEDIA <= len(media) <= MAX_MEDIA):
             return self.send_json(
                 {"error": f"请上传 {MIN_MEDIA}–{MAX_MEDIA} 个素材（照片或视频）"}, 400)
-
-        try:
-            save_profile(params)
-        except Exception:
-            pass
 
         jid = uuid.uuid4().hex[:12]
         job_dir = os.path.join(JOBS_DIR, jid)

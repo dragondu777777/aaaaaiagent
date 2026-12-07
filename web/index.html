@@ -145,6 +145,9 @@
   input[type=text],textarea{width:100%;border:1.5px solid var(--line);border-radius:12px;
         padding:12px 13px;font-size:16px;outline:none;background:#fbfbfc;color:var(--ink);
         font-family:inherit;transition:.15s}
+  select{width:100%;border:1.5px solid var(--line);border-radius:12px;
+        padding:12px 13px;font-size:16px;outline:none;background:#fbfbfc;color:var(--ink);
+        font-family:inherit}
   input[type=text]:focus,textarea:focus{border-color:var(--brand);background:#fff;
         box-shadow:0 0 0 3px rgba(91,108,255,.15)}
   textarea{resize:none;height:66px;line-height:1.55}
@@ -416,22 +419,23 @@
   <section class="view" id="view-archive">
   <div class="view-head">
     <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
-    <span class="t">档案库</span><span class="s">店铺信息填一次，生成自动保存</span>
+    <span class="t">档案库</span><span class="s">只存行业、店名、位置</span>
   </div>
     <div class="card" id="shopCard">
-      <div class="step"><span class="n">2</span><span class="t">店铺信息</span>
-        <span class="hint">填一次自动记住 · 生成时自动保存</span></div>
+      <div class="step"><span class="n">✎</span><span class="t" id="archFormTitle">新增档案</span>
+        <span class="hint">一个档案就是一家店</span></div>
 
+      <div class="mt"><div class="lbl">一级行业</div>
+      <select id="archIndustry"></select></div>
+      <div class="mt"><div class="lbl">二级行业（自己填具体品类，可选）</div>
+      <input type="text" id="archSub" placeholder="例如：火锅、川菜、烧烤" maxlength="30"></div>
       <div class="mt"><div class="lbl">店名</div>
-      <input type="text" id="shop" placeholder="例如：老王理发" maxlength="30"></div>
-      <div class="row mt">
-        <div><div class="lbl">价格 / 优惠（可选）</div>
-        <input type="text" id="price" placeholder="例如：剪发15元" maxlength="40"></div>
-        <div><div class="lbl">地址（可选）</div>
-        <input type="text" id="address" placeholder="例如：幸福小区门口" maxlength="40"></div>
-      </div>
-      <div class="mt"><div class="lbl">一句话需求</div>
-      <textarea id="need" placeholder="例如：新店开业，老师傅手艺好，不推销不办卡" maxlength="120"></textarea></div>
+      <input type="text" id="archShop" placeholder="例如：老王火锅" maxlength="30"></div>
+      <div class="mt"><div class="lbl">位置</div>
+      <input type="text" id="archLocation" placeholder="例如：安顺青山路口" maxlength="40"></div>
+      <button class="add-arch" id="archSave" type="button">保存档案</button>
+      <span class="again hidden" id="archCancel">取消编辑</span>
+      <div class="err hidden" id="archErr"></div>
     </div>
   <!-- ============ 档案库 ============ -->
   <div class="card" id="archiveCard" style="margin-top:12px">
@@ -447,6 +451,7 @@
     <span class="t">素材库</span><span class="s">上传素材，生成宣传片</span>
   </div>
     <button type="button" class="media-note" id="curVoiceNote"></button>
+    <button type="button" class="media-note" id="defaultArchBar"></button>
     <div id="mediaForm">
     <div class="card" id="uploadCard">
       <div class="step"><span class="n">1</span><span class="t">上传素材</span>
@@ -460,13 +465,16 @@
       <input type="file" id="files" accept="image/*,video/*" multiple class="hidden">
       <div class="thumbs" id="thumbs"></div>
     </div>
-    <div class="card" id="industryCard">
-      <div class="step"><span class="n">2</span><span class="t">选择行业</span>
-        <span class="hint">点模板卡也能选</span></div>
-      <div class="lbl">选择行业</div>
-      <div class="inds" id="industries"></div>    </div>
+    <div class="card" id="needCard">
+      <div class="step"><span class="n">2</span><span class="t">一句话需求</span>
+        <span class="hint">每次生成都要填</span></div>
+      <div class="mt"><div class="lbl">一句话需求</div>
+      <textarea id="need" placeholder="例如：新店开业，老师傅手艺好，不推销不办卡" maxlength="120"></textarea></div>
+      <div class="mt"><div class="lbl">价格 / 优惠（可选）</div>
+      <input type="text" id="price" placeholder="例如：剪发15元" maxlength="40"></div>
+    </div>
     <div class="card" id="settingsCard">
-      <div class="step"><span class="n">4</span><span class="t">音乐和字幕</span></div>
+      <div class="step"><span class="n">3</span><span class="t">音乐和字幕</span></div>
       <div class="mt"><label style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub)">
         <input type="checkbox" id="wordSubs" checked style="width:17px;height:17px;accent-color:var(--brand)">
         逐词字幕（字跟着声音一个一个变亮；在线音色效果最好）</label></div>      <div class="mt"><div class="lbl">背景音乐</div>
@@ -615,12 +623,49 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 let picked = [];
-let industry = "餐饮";
+let industry = "餐饮";  /* 仅用于模板卡高亮；生成用的行业以默认档案为准 */
 let voice = "huayan";
 let speed = "1.0";
 let bgm = "light";
 let previewAudio = null;
 let previewBtn = null;
+
+/* ---------- 档案（多档案，默认档案决定生成用的店名/行业/位置） ---------- */
+let profilesData = {profiles: [], default_id: null};
+let editingId = null;
+function defaultProf() {
+  return profilesData.profiles.find(p => p.id === profilesData.default_id) || null;
+}
+async function fetchProfiles() {
+  try {
+    const j = await (await fetch("/api/profiles")).json();
+    if (Array.isArray(j.profiles)) profilesData = j;
+  } catch (e) {}
+  updateDefaultBar();
+  return profilesData;
+}
+async function postProfiles(body) {
+  const r = await fetch("/api/profiles", {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "保存失败");
+  profilesData = j;
+  updateDefaultBar();
+  return j;
+}
+function archLabel(p) {
+  return p.industry + (p.sub ? " · " + p.sub : "");
+}
+function updateDefaultBar() {
+  const bar = $("defaultArchBar");
+  if (!bar) return;
+  const p = defaultProf();
+  bar.innerHTML = p
+    ? "当前使用默认档案：" + esc(p.shop) + "（" + esc(archLabel(p)) + "）"
+      + (p.location ? " · " + esc(p.location) : "")
+      + "　<span style=\"font-weight:400;opacity:.8\">点这里去档案库换 &gt;</span>"
+    : "还没有默认档案，点这里去档案库新增并设为默认";
+}
 
 const ICONS = {
   "餐饮": '<svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 12h16a8 8 0 0 1-16 0Z"/><path d="M2 12h20"/><path d="M9 8c0-1.5 1.5-1.5 1.5-3M13.5 8c0-1.5 1.5-1.5 1.5-3"/></svg>',
@@ -668,7 +713,7 @@ function showView(name) {
   if (name === "my") renderMy();
   if (name === "works") loadHistory();
   if (name === "voice") updateVoiceLine();
-  if (name === "media") updateVoiceNote();
+  if (name === "media") updateDefaultBar();
 }
 document.querySelectorAll("[data-view]").forEach(el => {
   el.addEventListener("click", () => showView(el.dataset.view));
@@ -690,9 +735,8 @@ function renderTemplates() {
   document.querySelectorAll(".tplGrid").forEach(g => { g.innerHTML = html; });
   document.querySelectorAll(".tplGrid .tpl").forEach(c => {
     c.onclick = () => {
+      /* 模板卡只填需求提示、跳到素材库；生成用的行业以默认档案为准 */
       industry = c.dataset.ind;
-      document.querySelectorAll("#industries .ind").forEach(x =>
-        x.classList.toggle("on", x.dataset.i === industry));
       document.querySelectorAll(".tplGrid .tpl").forEach(x => {
         const on = x.dataset.ind === industry;
         x.classList.toggle("on", on);
@@ -720,73 +764,116 @@ function renderChips() {
   });
 }
 
-function setIndustry(v) {
-  industry = v;
-  document.querySelectorAll("#industries .ind").forEach(x =>
-    x.classList.toggle("on", x.dataset.i === industry));
-  document.querySelectorAll(".tplGrid .tpl").forEach(x => {
-    const on = x.dataset.ind === industry;
-    x.classList.toggle("on", on);
-    const u = x.querySelector(".use");
-    if (u) u.textContent = on ? "已选用" : "点我套用";
-  });
+/* ---------- 档案库：新增/编辑表单只有 4 个输入；卡片只显示行业/店名/位置 ---------- */
+function resetArchForm() {
+  editingId = null;
+  $("archIndustry").value = $("archIndustry").options[0]
+    ? $("archIndustry").options[0].value : "餐饮";
+  $("archSub").value = "";
+  $("archShop").value = "";
+  $("archLocation").value = "";
+  $("archFormTitle").textContent = "新增档案";
+  $("archCancel").classList.add("hidden");
+  $("archErr").classList.add("hidden");
 }
 
 async function renderArchive() {
-  let p = {};
-  try { p = await (await fetch("/api/profile")).json(); } catch (e) {}
-  $("archCount").textContent = p.shop ? "已保存 1 份档案" : "";
-  if (!p.shop) {
-    $("archiveList").innerHTML = `<div class="arch-empty">还没有门店档案<br>填一次店铺信息，生成时自动保存，下次直接用</div>`;
+  await fetchProfiles();
+  const list = profilesData.profiles;
+  $("archCount").textContent = list.length ? `已保存 ${list.length} 份档案` : "";
+  if (!list.length) {
+    $("archiveList").innerHTML = `<div class="arch-empty">还没有门店档案<br>新增一份并设为默认，生成视频时直接用它</div>`;
     return;
   }
-  $("archiveList").innerHTML = `
+  $("archiveList").innerHTML = list.map(p => {
+    const isDef = p.id === profilesData.default_id;
+    return `
     <div class="arch-item">
       <div class="top"><span class="nm">${esc(p.shop)}</span>
-        ${p.industry ? `<span class="tag">${esc(p.industry)}</span>` : ""}
-        <span class="when">默认档案</span></div>
+        <span class="tag">${esc(archLabel(p))}</span>
+        ${isDef ? `<span class="when">默认档案</span>` : ""}</div>
       <div class="meta">
-        ${p.address ? `<div>地址：<b>${esc(p.address)}</b></div>` : ""}
-        ${p.price ? `<div>价格：<b>${esc(p.price)}</b></div>` : ""}
-        ${p.need ? `<div>需求：${esc(p.need)}</div>` : ""}
+        <div>行业：<b>${esc(archLabel(p))}</b></div>
+        <div>店名：<b>${esc(p.shop)}</b></div>
+        <div>位置：<b>${esc(p.location || "未填")}</b></div>
       </div>
       <div class="acts">
-        <button type="button" class="pri" id="archUse">设为默认</button>
-        <button type="button" id="archEdit">编辑</button>
-        <button type="button" id="archDel" class="danger">删除</button>
+        ${isDef
+          ? `<button type="button" class="pri" disabled style="opacity:.55">已是默认</button>`
+          : `<button type="button" class="pri" data-act="def" data-id="${esc(p.id)}">设为默认</button>`}
+        <button type="button" data-act="edit" data-id="${esc(p.id)}">编辑</button>
+        <button type="button" class="danger" data-act="del" data-id="${esc(p.id)}">删除</button>
       </div>
     </div>`;
-  $("archUse").onclick = () => {
-    $("shop").value = p.shop || ""; $("price").value = p.price || "";
-    $("address").value = p.address || ""; $("need").value = p.need || "";
-    if (p.industry) setIndustry(p.industry);
-    showView("media");
-  };
-  $("archEdit").onclick = () => { showView("archive"); setTimeout(() => $("shop").focus(), 450); };
-  $("archDel").onclick = async () => {
-    if (!confirm("确定删除这份门店档案吗？")) return;
-    try {
-      await fetch("/api/profile", {method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({shop: "", industry: "", price: "", address: "", need: ""})});
-    } catch (e) {}
-    $("shop").value = ""; $("price").value = ""; $("address").value = ""; $("need").value = "";
-    renderArchive();
-  };
+  }).join("");
+  $("archiveList").querySelectorAll("[data-act]").forEach(b => {
+    b.onclick = async () => {
+      const id = b.dataset.id, act = b.dataset.act;
+      if (act === "def") {
+        try { await postProfiles({action: "set_default", id}); } catch (e) {}
+        renderArchive();
+      } else if (act === "edit") {
+        const p = profilesData.profiles.find(x => x.id === id);
+        if (!p) return;
+        editingId = id;
+        $("archIndustry").value = p.industry;
+        $("archSub").value = p.sub || "";
+        $("archShop").value = p.shop || "";
+        $("archLocation").value = p.location || "";
+        $("archFormTitle").textContent = "编辑档案";
+        $("archCancel").classList.remove("hidden");
+        $("archErr").classList.add("hidden");
+        $("shopCard").scrollIntoView({behavior: "smooth", block: "start"});
+        setTimeout(() => $("archShop").focus(), 450);
+      } else if (act === "del") {
+        if (!confirm("确定删除这份档案吗？")) return;
+        try { await postProfiles({action: "delete", id}); } catch (e) {}
+        if (editingId === id) resetArchForm();
+        renderArchive();
+      }
+    };
+  });
 }
-$("addArch").onclick = () => { showView("archive"); setTimeout(() => $("shop").focus(), 450); };
+$("archSave").onclick = async () => {
+  const shop = $("archShop").value.trim();
+  if (!shop) {
+    $("archErr").textContent = "请填写店名";
+    $("archErr").classList.remove("hidden");
+    return;
+  }
+  $("archErr").classList.add("hidden");
+  const body = {
+    action: editingId ? "update" : "create",
+    id: editingId || undefined,
+    industry: $("archIndustry").value,
+    sub: $("archSub").value.trim(),
+    shop,
+    location: $("archLocation").value.trim(),
+  };
+  try {
+    await postProfiles(body);
+    resetArchForm();
+    renderArchive();
+  } catch (e) {
+    $("archErr").textContent = e.message || "保存失败";
+    $("archErr").classList.remove("hidden");
+  }
+};
+$("archCancel").onclick = resetArchForm;
+$("addArch").onclick = () => {
+  resetArchForm();
+  $("shopCard").scrollIntoView({behavior: "smooth", block: "start"});
+  setTimeout(() => $("archShop").focus(), 450);
+};
 
 async function init() {
   renderTemplates();
   renderChips();
   try {
     const o = await (await fetch("/api/options")).json();
-    $("industries").innerHTML = o.industries.map(i =>
-      `<div class="ind${i === industry ? " on" : ""}" data-i="${esc(i)}">
-         <div class="ic">${ICONS[i] || ""}</div><div class="nm">${esc(i)}</div></div>`).join("");
-    document.querySelectorAll("#industries .ind").forEach(c => {
-      c.onclick = () => setIndustry(c.dataset.i);
-    });
+    /* 一级行业下拉（档案表单用） */
+    $("archIndustry").innerHTML = (o.industries || []).map(i =>
+      `<option value="${esc(i)}">${esc(i)}</option>`).join("");
 
     const ventries = Object.entries(o.voices);
     const eentries = Object.entries(o.edge_voices || {});
@@ -844,18 +931,12 @@ async function init() {
     };
   });
 
-  try {
-    const p = await (await fetch("/api/profile")).json();
-    if (p.shop) $("shop").value = p.shop;
-    if (p.price) $("price").value = p.price;
-    if (p.address) $("address").value = p.address;
-    if (p.need) $("need").value = p.need;
-    if (p.industry) setIndustry(p.industry);
-  } catch (e) {}
+  await fetchProfiles();
   renderDots();
   renderArchive();
   loadHistory();
   updateVoiceLine();
+  updateDefaultBar();
 }
 
 /* 当前选中音色：在声音库和素材库都显示，生成用的就是它 */
@@ -872,12 +953,12 @@ function updateVoiceLine() {
 function updateVoiceNote() { updateVoiceLine(); }
 
 async function renderMy() {
-  let p = {};
-  try { p = await (await fetch("/api/profile")).json(); } catch (e) {}
-  $("myInfo").innerHTML = p.shop ? `
+  await fetchProfiles();
+  const p = defaultProf();
+  $("myInfo").innerHTML = p ? `
     <div class="my-line"><span class="k">门店</span><span class="v">${esc(p.shop)}</span></div>
-    ${p.industry ? `<div class="my-line"><span class="k">行业</span><span class="v">${esc(p.industry)}</span></div>` : ""}
-    ${p.address ? `<div class="my-line"><span class="k">地址</span><span class="v">${esc(p.address)}</span></div>` : ""}
+    <div class="my-line"><span class="k">行业</span><span class="v">${esc(archLabel(p))}</span></div>
+    ${p.location ? `<div class="my-line"><span class="k">位置</span><span class="v">${esc(p.location)}</span></div>` : ""}
     <div class="my-line"><span class="k">当前配音</span><span class="v">${esc(voiceLabel(voice))}</span></div>` :
     `<div class="arch-empty">还没有门店档案<br>去档案库填一次，下次生成直接用</div>`;
   loadHistory();
@@ -1017,18 +1098,21 @@ function setStage(pct) {
 $("go").onclick = async () => {
   $("err").classList.add("hidden");
   $("errDetail").classList.add("hidden");
-  const shop = $("shop").value.trim(), need = $("need").value.trim();
+  /* 生成用默认档案：店名/行业/位置自动带入，二级行业由服务端拼进需求 */
+  const need = $("need").value.trim();
+  const prof = defaultProf();
   if (picked.length < 3) return showErr("请先选 3–8 个素材（照片或视频）");
-  if (!shop) return showErr("请填写店名");
+  if (!prof) return showErr("还没有默认档案，请先去档案库新增并设为默认");
   if (!need) return showErr("请填写一句话需求");
   if (previewAudio) previewAudio.pause();
 
   $("go").disabled = true;
   const fd = new FormData();
-  fd.append("shop", shop); fd.append("need", need);
-  fd.append("industry", industry);
+  fd.append("shop", prof.shop); fd.append("need", need);
+  fd.append("industry", prof.industry);
+  fd.append("sub", prof.sub || "");
   fd.append("price", $("price").value.trim());
-  fd.append("address", $("address").value.trim());
+  fd.append("address", prof.location || "");
   fd.append("voice", voice);
   fd.append("speed", speed);
   fd.append("bgm", bgm);
@@ -1099,6 +1183,7 @@ $("go").onclick = async () => {
 
 $("again").onclick = () => location.reload();
 $("curVoiceNote").onclick = () => showView("voice");
+$("defaultArchBar").onclick = () => showView("archive");
 init();
 </script>
 </body>

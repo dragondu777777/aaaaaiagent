@@ -5,6 +5,7 @@ fonts/
 g2pW/
 web/jobs/
 web/profile.json
+web/profiles.json
 config.json
 __pycache__/
 *.pyc
