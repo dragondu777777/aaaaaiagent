@@ -663,6 +663,37 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return self.send_json({"error": "数据格式不对"}, 400)
             return self.send_json(save_profile(data))
+        if path == "/api/history/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            jid = str(data.get("id") or "")
+            if not re.fullmatch(r"[0-9a-f]+", jid):
+                return self.send_json({"error": "任务不存在"}, 404)
+            # 防路径穿越：解析后的目录必须直接位于 jobs 目录之下，
+            # 绝不能删 jobs 目录本身或别的路径。
+            jobs_root = os.path.realpath(JOBS_DIR)
+            job_dir = os.path.realpath(os.path.join(JOBS_DIR, jid))
+            if os.path.dirname(job_dir) != jobs_root:
+                return self.send_json({"error": "任务不存在"}, 404)
+            job = get_job(jid)
+            if not job and not os.path.isdir(job_dir):
+                return self.send_json({"error": "任务不存在"}, 404)
+            if job.get("status") in ("queued", "running"):
+                return self.send_json(
+                    {"error": "正在生成，稍后再删"}, 400)
+            try:
+                with jobs_lock:
+                    jobs.pop(jid, None)
+                if os.path.isdir(job_dir):
+                    shutil.rmtree(job_dir)
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"删除失败：{e}"}, 500)
+            return self.send_json({"ok": True})
         if path != "/api/generate":
             return self.send_json({"error": "not found"}, 404)
         body = self.read_body()

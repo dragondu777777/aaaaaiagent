@@ -286,6 +286,10 @@
   .hist-item .acts a{width:34px;height:34px;border-radius:10px;background:#f0f1f4;color:var(--sub);
         display:flex;align-items:center;justify-content:center;text-decoration:none}
   .hist-item .acts a:active{background:var(--brand-soft);color:var(--brand)}
+  .hist-item .acts button{width:34px;height:34px;border-radius:10px;background:#f0f1f4;color:var(--sub);
+        display:flex;align-items:center;justify-content:center;border:0;cursor:pointer;padding:0}
+  .hist-item .acts button:active{background:var(--brand-soft);color:var(--brand)}
+  .hist-item .acts button.del{color:var(--err)}
 
   .foot{text-align:center;font-size:12px;color:var(--faint);margin-top:18px;line-height:1.7}
 
@@ -1153,10 +1157,29 @@ async function loadHistory() {
         <div class="acts">
           <a href="/video/${esc(it.id)}" target="_blank" aria-label="播放"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg></a>
           <a href="/download/${esc(it.id)}" aria-label="下载"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg></a>
+          <button type="button" class="del" data-del="${esc(it.id)}" aria-label="删除"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7"/></svg></button>
         </div></div>`;
     }).join("");
     document.querySelectorAll(".historyList").forEach(el => { el.innerHTML = h; });
+    document.querySelectorAll("[data-del]").forEach(btn => {
+      btn.onclick = () => deleteHistory(btn.dataset.del);
+    });
   } catch (e) {}
+}
+
+async function deleteHistory(id) {
+  if (!confirm("确定删除这条成片吗？文件也会一起删掉")) return;
+  try {
+    const j = await fetchJson("/api/history/delete", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({id}),
+    });
+    if (!j.ok) throw new Error(j.error || "删除失败");
+    loadHistory();
+  } catch (e) {
+    alert(e.message || "删除失败");
+  }
 }
 
 function showErr(t) { $("err").textContent = t; $("err").classList.remove("hidden"); }
