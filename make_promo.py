@@ -463,15 +463,32 @@ def extract_douyin_link(text):
     return ""
 
 
+def _download_douyin_once(link, workdir, extra_opts):
+    """一次 yt-dlp 拉取：返回 info dict。extra_opts 补 cookies 方式。"""
+    import yt_dlp
+    outtmpl = os.path.join(workdir, "source.%(ext)s")
+    opts = {"format": "best[ext=mp4]/best", "outtmpl": outtmpl,
+            "quiet": True, "noplaylist": True, "socket_timeout": 30,
+            "retries": 2, "no_warnings": True}
+    opts.update(extra_opts)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.extract_info(link, download=True)
+
+
+def _is_cookie_error(msg):
+    m = msg.lower()
+    return ("cookie" in m or "login" in m or "log in" in m
+            or "fresh" in m or "403" in m or "not available" in m)
+
+
 def download_douyin(link, workdir):
     """yt-dlp 拉取抖音公开视频：返回 (视频路径, 元数据 dict)。
     带水印也可以——只做分析，不复用原片画面。需要 yt-dlp 依赖包。
-    抖音反爬：越来越多的视频要新鲜的浏览器 cookies 才能拉，没有就报
-    “Fresh cookies are needed”。用户在电脑浏览器里打开 douyin.com，
-    用 “Get cookies.txt LOCALLY” 扩展导出 cookies.txt，放到 promo-video
-    文件夹（和 启动.bat 同级），重启服务即可；cookies 会过期，失效了
-    重新导一份。cookies.txt 绝不进仓库、不发给任何人。
-    抖音反爬/视频非公开/被删时抛错，调用方给中文提示。"""
+    cookies 按顺序试：① promo-video 文件夹里的 cookies.txt（手动导出，
+    最稳）；② Edge 浏览器里登录的抖音 cookies（自动取）；③ Chrome
+    浏览器。抖音反爬会变，哪天这三路都拉不下来，就直接传视频文件
+    拆解（网页端“一键生同款”里有上传入口），不走链接。
+    视频非公开/被删/网络问题时抛错，调用方给中文提示。"""
     try:
         import yt_dlp
     except ImportError:
@@ -479,28 +496,34 @@ def download_douyin(link, workdir):
             "缺少 yt-dlp 依赖包：请把 yt-dlp 依赖包合并进 "
             "python\\Lib\\site-packages 后重启服务")
     os.makedirs(workdir, exist_ok=True)
-    outtmpl = os.path.join(workdir, "source.%(ext)s")
-    opts = {"format": "best[ext=mp4]/best", "outtmpl": outtmpl,
-            "quiet": True, "noplaylist": True, "socket_timeout": 30,
-            "retries": 2, "no_warnings": True}
+    attempts = []
     cookiefile = os.path.join(BASE, "cookies.txt")
     if os.path.exists(cookiefile):
-        opts["cookiefile"] = cookiefile
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(link, download=True)
-    except Exception as e:
-        msg = str(e)
-        if "cookie" in msg.lower() or "Fresh cookies" in msg:
-            raise RuntimeError(
-                "抖音要新鲜的浏览器 cookies 才能拉这条视频：电脑浏览器打开 "
-                "douyin.com，用 “Get cookies.txt LOCALLY” 扩展导出 "
-                "cookies.txt，放到 promo-video 文件夹（和 启动.bat 同级），"
-                "重启服务后再试；cookies 过期了就重新导一份")
-        raise RuntimeError(f"抖音视频拉取失败：{e}——请检查链接是否能打开、"
-                           "视频是否公开；换个链接再试")
+        attempts.append({"cookiefile": cookiefile})
+    for browser in ("edge", "chrome"):
+        attempts.append({"cookiesfrombrowser": (browser,)})
+    attempts.append({})
+    last_err = None
+    info = None
+    for extra in attempts:
+        try:
+            info = _download_douyin_once(link, workdir, extra)
+            break
+        except Exception as e:
+            last_err = e
+            if not _is_cookie_error(str(e)):
+                raise RuntimeError(
+                    f"抖音视频拉取失败：{e}——请检查链接是否能打开、"
+                    "视频是否公开；换个链接再试")
+            continue
     if not info:
-        raise RuntimeError("抖音视频拉取失败：没拿到视频信息，换个链接再试")
+        raise RuntimeError(
+            "抖音要新鲜的浏览器 cookies 才能拉这条视频：① 在 Edge 或 "
+            "Chrome 里登录抖音再试一次（自动取）；② 电脑浏览器打开 "
+            "douyin.com，用 “Get cookies.txt LOCALLY” 扩展导出 "
+            "cookies.txt，放到 promo-video 文件夹（和 启动.bat 同级），"
+            "重启服务后再试；③ 不想折腾就直接传视频文件拆解（一键生同款"
+            "页面里有上传入口）")
     path = None
     for f in sorted(os.listdir(workdir)):
         if f.startswith("source.") and f.lower().endswith(
@@ -533,10 +556,10 @@ DECOMPOSE_PROMPT = (
 )
 
 
-def decompose_douyin(link, shop, industry, workdir):
-    """一键生同款拆解：链接 → 下载 → 切镜抽帧 → 转写 → 豆包视觉拆解 →
-    同款脚本。返回记录 dict（不含本地绝对路径，供网页端保存展示）。
-    workdir 下的 frames/、audio.wav、cover.jpg 由调用方安置。"""
+def _decompose_video(video, meta, link, shop, industry, workdir):
+    """已拿到视频文件后的拆解管线：切镜抽帧 → 转写 → 豆包视觉拆解 →
+    同款脚本。返回 (记录 dict, workdir)。workdir 下的 frames/、
+    audio.wav、cover.jpg 由调用方安置。"""
     key, endpoint = load_doubao()
     if not key or not endpoint:
         raise RuntimeError(
@@ -544,10 +567,9 @@ def decompose_douyin(link, shop, industry, workdir):
             "创建 API Key，再填进 config.json（doubao_api_key、"
             "doubao_endpoint_id），重启服务就能用")
     os.makedirs(workdir, exist_ok=True)
-    video, meta = download_douyin(link, workdir)
     dur = probe_duration(video) or meta.get("duration") or 0
     if dur <= 0:
-        raise RuntimeError("拿不到原视频时长，拆解失败，换个链接再试")
+        raise RuntimeError("拿不到原视频时长，拆解失败")
     # 1) 切镜：场景切换点 → 镜头段；超过 12 镜合并最短的相邻段。
     cuts = detect_scenes(video)
     bounds = [0.0] + [c for c in cuts if 0.5 < c < dur - 0.5] + [dur]
@@ -572,7 +594,7 @@ def decompose_douyin(link, shop, industry, workdir):
         if r.returncode == 0 and os.path.exists(out):
             frames.append(out)
     if not frames:
-        raise RuntimeError("抽帧失败，拆解中断，换个链接再试")
+        raise RuntimeError("抽帧失败，拆解中断")
     shutil.copy(frames[0], os.path.join(workdir, "cover.jpg"))
     # 3) 音频转文字（16kHz 单声道 wav；超过 300 秒只取前 300 秒）。
     wav = os.path.join(workdir, "audio.wav")
@@ -638,6 +660,26 @@ def decompose_douyin(link, shop, industry, workdir):
            "adapted_script": str(data.get("adapted_script") or ""),
            "created": int(time.time())}
     return rec, workdir
+
+
+def decompose_douyin(link, shop, industry, workdir):
+    """一键生同款拆解（链接）：先下载视频，再走 _decompose_video。"""
+    os.makedirs(workdir, exist_ok=True)
+    video, meta = download_douyin(link, workdir)
+    return _decompose_video(video, meta, link, shop, industry, workdir)
+
+
+def decompose_local_video(video_path, filename, shop, industry, workdir):
+    """一键生同款拆解（直接传视频文件）：不走下载、不碰抖音接口，
+    元数据从文件取。"""
+    os.makedirs(workdir, exist_ok=True)
+    dur = probe_duration(video_path) or 0
+    meta = {"title": os.path.splitext(filename or "本地视频")[0],
+            "author": "", "duration": dur, "like_count": 0,
+            "view_count": 0}
+    link = "本地文件：" + (filename or "视频")
+    return _decompose_video(video_path, meta, link, shop, industry,
+                            workdir)
 
 
 def load_cloned_voices():
@@ -2293,8 +2335,13 @@ def main():
     a = ap.parse_args()
 
     if a.decompose:
-        rec, _wd = decompose_douyin(a.decompose, a.shop, a.industry,
-                                    a.workdir)
+        if os.path.isfile(a.decompose):
+            rec, _wd = decompose_local_video(
+                a.decompose, os.path.basename(a.decompose), a.shop,
+                a.industry, a.workdir)
+        else:
+            rec, _wd = decompose_douyin(a.decompose, a.shop, a.industry,
+                                        a.workdir)
         print(json.dumps(rec, ensure_ascii=False), flush=True)
         return
 

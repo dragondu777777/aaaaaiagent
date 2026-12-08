@@ -50,6 +50,7 @@ try:
     from make_promo import load_dashscope, cosyvoice_clone_voice
     from make_promo import cosyvoice_delete_voice
     from make_promo import load_doubao, decompose_douyin, extract_douyin_link
+    from make_promo import decompose_local_video
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -76,6 +77,9 @@ except Exception:  # noqa
         return "", ""
 
     def decompose_douyin(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法拆解")
+
+    def decompose_local_video(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法拆解")
 
     def extract_douyin_link(text):  # noqa
@@ -158,6 +162,26 @@ def run_tk_job(tid, link, shop, industry):
         set_tk_job(tid, status="error", progress=0,
                    message=f"拆解失败：{e}")
         return
+    _finish_tk_job(tid, rec, workdir)
+
+
+def run_tk_file_job(tid, video_path, filename, shop, industry):
+    """直接传视频文件拆解：不下载、不碰抖音接口。"""
+    set_tk_job(tid, status="running", progress=5, message="正在拆解视频…")
+    workdir = os.path.join(TONGKUAN_DIR, tid, "work")
+    try:
+        rec, _wd = decompose_local_video(video_path, filename, shop,
+                                         industry, workdir)
+    except Exception as e:
+        log_traceback("tongkuan")
+        set_tk_job(tid, status="error", progress=0,
+                   message=f"拆解失败：{e}")
+        return
+    _finish_tk_job(tid, rec, workdir)
+
+
+def _finish_tk_job(tid, rec, workdir):
+    """拆解成功后统一收尾：封面/分镜图归档、存记录、清临时目录。"""
     rid = uuid.uuid4().hex[:12]
     rec["id"] = rid
     rec_dir = os.path.join(TONGKUAN_DIR, rid)
@@ -991,6 +1015,48 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(os.path.join(TONGKUAN_DIR, rid),
                           ignore_errors=True)
             return self.send_json({"ok": True})
+        if path == "/api/tongkuan/decompose-file":
+            dk, dep = load_doubao()
+            if not dk or not dep:
+                return self.send_json(
+                    {"error": "还没配豆包：去火山引擎方舟控制台开通模型、"
+                              "创建推理接入点、创建 API Key，再填进电脑上 "
+                              "promo-video 文件夹里的 config.json"
+                              "（doubao_api_key、doubao_endpoint_id），"
+                              "重启服务就能用"}, 400)
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            vid = next((x for x in files if x[0] == "video"), None)
+            if not vid:
+                return self.send_json({"error": "请先选择一个视频文件"},
+                                      400)
+            _, filename, data = vid
+            ext = os.path.splitext(filename)[1].lower()
+            if ext not in (".mp4", ".mov", ".webm", ".mkv", ".avi",
+                           ".m4v"):
+                return self.send_json(
+                    {"error": "只支持 mp4/mov/webm/mkv/avi 视频文件"}, 400)
+            prof = default_profile()
+            tid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(TONGKUAN_DIR, tid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            video_path = os.path.join(workdir, "source" + ext)
+            with open(video_path, "wb") as fh:
+                fh.write(data)
+            set_tk_job(tid, status="queued", progress=0,
+                       message="排队中…", created=time.time())
+            threading.Thread(target=run_tk_file_job,
+                             args=(tid, video_path, filename,
+                                   (prof or {}).get("shop", ""),
+                                   (prof or {}).get("industry", "餐饮")),
+                             daemon=True).start()
+            return self.send_json({"id": tid})
         if path != "/api/generate":
             return self.send_json({"error": "not found"}, 404)
         body = self.read_body()

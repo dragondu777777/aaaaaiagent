@@ -663,6 +663,15 @@
     <div class="err hidden" id="tkErr"></div>
   </div>
   <div class="card">
+    <div class="step"><span class="n">1b</span><span class="t">或者直接传视频文件</span>
+      <span class="hint">抖音 App 里保存视频，再传上来拆，不走链接、最稳</span></div>
+    <div class="mt"><input type="file" id="tkFile" accept="video/*" style="font-size:13px"></div>
+    <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn-pri" id="tkFileGo">上传并拆解</button>
+      <span id="tkFileProg" style="font-size:13px;color:var(--sub)"></span>
+    </div>
+  </div>
+  <div class="card">
     <div class="step"><span class="n">2</span><span class="t">选个行业模板直接套</span>
       <span class="hint">不想拆视频，就用模板</span></div>
     <button type="button" class="btn-sec" data-view="templates">去挑模板 &gt;</button>
@@ -1432,6 +1441,29 @@ async function loadTkHistory() {
   } catch (e) { /* 拆解列表失败不影响主流程 */ }
 }
 
+function pollTk(tid, btn, progEl) {
+  const timer = setInterval(async () => {
+    try {
+      const j = await fetchJson("/api/tongkuan/status/" + tid);
+      progEl.textContent = j.message || "拆解中…";
+      if (j.status === "done") {
+        clearInterval(timer);
+        btn.disabled = false;
+        progEl.textContent = "";
+        const list = await fetchJson("/api/tongkuan/list");
+        const rec = (list.items || []).find(x => x.id === j.record_id);
+        if (rec) renderTk(rec);
+        loadTkHistory();
+      } else if (j.status === "error") {
+        clearInterval(timer);
+        btn.disabled = false;
+        progEl.textContent = "";
+        showTkErr(j.message || "拆解失败");
+      }
+    } catch (e) { clearInterval(timer); btn.disabled = false; progEl.textContent = ""; showTkErr("连不上本机服务"); }
+  }, 2000);
+}
+
 $("tkGo").onclick = async () => {
   const link = $("tkLink").value.trim();
   $("tkErr").classList.add("hidden");
@@ -1445,26 +1477,25 @@ $("tkGo").onclick = async () => {
     if (!r.ok) throw new Error(j.error || "提交失败");
     tid = j.id;
   } catch (e) { $("tkGo").disabled = false; $("tkProg").textContent = ""; return showTkErr(e.message); }
-  const timer = setInterval(async () => {
-    try {
-      const j = await fetchJson("/api/tongkuan/status/" + tid);
-      $("tkProg").textContent = j.message || "拆解中…";
-      if (j.status === "done") {
-        clearInterval(timer);
-        $("tkGo").disabled = false;
-        $("tkProg").textContent = "";
-        const list = await fetchJson("/api/tongkuan/list");
-        const rec = (list.items || []).find(x => x.id === j.record_id);
-        if (rec) renderTk(rec);
-        loadTkHistory();
-      } else if (j.status === "error") {
-        clearInterval(timer);
-        $("tkGo").disabled = false;
-        $("tkProg").textContent = "";
-        showTkErr(j.message || "拆解失败");
-      }
-    } catch (e) { clearInterval(timer); $("tkGo").disabled = false; $("tkProg").textContent = ""; showTkErr("连不上本机服务"); }
-  }, 2000);
+  pollTk(tid, $("tkGo"), $("tkProg"));
+};
+
+$("tkFileGo").onclick = async () => {
+  const f = $("tkFile").files[0];
+  $("tkErr").classList.add("hidden");
+  if (!f) return showTkErr("请先选择一个视频文件");
+  $("tkFileGo").disabled = true;
+  $("tkFileProg").textContent = "正在上传…";
+  let tid;
+  try {
+    const fd = new FormData();
+    fd.append("video", f);
+    const r = await fetch("/api/tongkuan/decompose-file", {method: "POST", body: fd});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "提交失败");
+    tid = j.id;
+  } catch (e) { $("tkFileGo").disabled = false; $("tkFileProg").textContent = ""; return showTkErr(e.message); }
+  pollTk(tid, $("tkFileGo"), $("tkFileProg"));
 };
 
 $("tkCopy").onclick = () => {
