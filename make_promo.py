@@ -1704,9 +1704,9 @@ def _video_shot_filter(idx, src_start, enc_dur, direction):
 
 
 # ---------- 画面按文案自动匹配 ----------
-# 流程：镜头切好后，每段素材中间抽一帧小图；配了 DeepSeek key 时，
-# 用同一个 key 调 deepseek-flash 识图打标签（物品/场所/动作），再按
-# 关键词重叠把镜头配给提到它的那句口播；没配 key / 识图失败时，
+# 流程：镜头切好后，每段素材中间抽一帧小图；配了豆包 key 时，
+# 用同一个接入点调 doubao-seed-2-1-pro 识图打标签（物品/场所/动作），
+# 再按关键词重叠把镜头配给提到它的那句口播；没配 key / 识图失败时，
 # 画面保持今天的顺序播，不多一次调用、不报错。
 VISION_PROMPT = (
     "请用中文列出这张画面里看得见的具体事物：物品、场所、动作，"
@@ -1732,8 +1732,8 @@ def _parse_tags(text):
     return tags[:8]
 
 
-def vision_tags_for_image(key, jpg_path):
-    """调 DeepSeek 视觉（deepseek-flash，同 key）识别一张帧图的关键词。
+def vision_tags_for_image(key, endpoint, jpg_path):
+    """调豆包视觉（doubao-seed-2-1-pro，同一接入点）识别一张帧图的关键词。
     失败返回 None：调用方回退顺序，不让识图失败弄坏生成。"""
     try:
         with open(jpg_path, "rb") as f:
@@ -1741,30 +1741,17 @@ def vision_tags_for_image(key, jpg_path):
     except OSError as e:
         print(f"识图：读帧图失败（{e}），该镜头不打标签", flush=True)
         return None
-    body = json.dumps({
-        "model": "deepseek-flash",
-        "messages": [{
+    try:
+        text = doubao_chat(key, endpoint, [{
             "role": "user",
             "content": [
                 {"type": "text", "text": VISION_PROMPT},
                 {"type": "image_url", "image_url": {
                     "url": f"data:image/jpeg;base64,{b64}"}},
             ],
-        }],
-        "temperature": 0.2,
-        "max_tokens": 120,
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        "https://api.deepseek.com/chat/completions", data=body,
-        headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {key}"})
-    try:
-        with urllib.request.urlopen(req, timeout=VISION_TIMEOUT) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        text = data["choices"][0]["message"]["content"]
+        }], max_tokens=120)
     except Exception as e:
-        print(f"识图：DeepSeek 调用失败（{e}），该镜头不打标签",
-              flush=True)
+        print(f"识图：豆包调用失败（{e}），该镜头不打标签", flush=True)
         return None
     tags = _parse_tags(text)
     if not tags:
@@ -1875,10 +1862,10 @@ def apply_scene_matching(media, segments, sentences, workdir):
     if len(segments) <= 1 or not sentences:
         print("画面匹配：顺序播放（镜头只有一段，无需匹配）", flush=True)
         return info, segments
-    key = load_config()
-    if not key:
-        info["reason"] = "未配 DeepSeek key"
-        print("画面匹配：顺序播放（未配 DeepSeek key）", flush=True)
+    key, endpoint = load_doubao()
+    if not key or not endpoint:
+        info["reason"] = "未配豆包 key"
+        print("画面匹配：顺序播放（未配豆包 key）", flush=True)
         return info, segments
     # 抽帧：每段素材中间抽一张小图
     frames = []
@@ -1890,11 +1877,11 @@ def apply_scene_matching(media, segments, sentences, workdir):
         info["reason"] = "抽帧失败"
         print("画面匹配：顺序播放（抽帧失败）", flush=True)
         return info, segments
-    # 识图：并行调 deepseek-flash，单张失败只丢该张标签
+    # 识图：并行调豆包视觉，单张失败只丢该张标签
     from concurrent.futures import ThreadPoolExecutor
     tags_list = [None] * len(segments)
     with ThreadPoolExecutor(max_workers=VISION_WORKERS) as ex:
-        futs = {ex.submit(vision_tags_for_image, key, f): j
+        futs = {ex.submit(vision_tags_for_image, key, endpoint, f): j
                 for j, f in enumerate(frames) if f}
         for fut, j in futs.items():
             try:
@@ -1913,7 +1900,7 @@ def apply_scene_matching(media, segments, sentences, workdir):
                 details=[{"slot": j + 1, "sentence": text[:40],
                           "tags": tags, "matched": m}
                          for (j, text, tags, m) in details])
-    print(f"画面匹配：DeepSeek 识图（{n_tagged}/{len(segments)} 个镜头"
+    print(f"画面匹配：豆包识图（{n_tagged}/{len(segments)} 个镜头"
           f"打上标签，{matched} 句配上画面）", flush=True)
     for (j, text, tags, m) in details:
         if m:
