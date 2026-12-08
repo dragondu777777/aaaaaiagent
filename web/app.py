@@ -49,6 +49,7 @@ try:
     from make_promo import load_cloned_voices, save_cloned_voices
     from make_promo import load_dashscope, cosyvoice_clone_voice
     from make_promo import cosyvoice_delete_voice
+    from make_promo import load_doubao, decompose_douyin, extract_douyin_link
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -70,6 +71,15 @@ except Exception:  # noqa
 
     def cosyvoice_delete_voice(*a, **k):  # noqa
         return False
+
+    def load_doubao():  # noqa
+        return "", ""
+
+    def decompose_douyin(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法拆解")
+
+    def extract_douyin_link(text):  # noqa
+        return ""
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
 
 
@@ -103,6 +113,69 @@ MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp",
 
 jobs = {}
 jobs_lock = threading.Lock()
+
+# ---------- 一键生同款：拆解任务与拆解记录 ----------
+TONGKUAN_DIR = os.path.join(BASE, "tongkuan")
+TONGKUAN_STORE = os.path.join(BASE, "tongkuan.json")
+tk_jobs = {}
+tk_jobs_lock = threading.Lock()
+
+
+def set_tk_job(tid, **kw):
+    with tk_jobs_lock:
+        tk_jobs.setdefault(tid, {}).update(kw)
+        return dict(tk_jobs[tid])
+
+
+def get_tk_job(tid):
+    with tk_jobs_lock:
+        return dict(tk_jobs[tid]) if tid in tk_jobs else None
+
+
+def load_tongkuan_store():
+    try:
+        with open(TONGKUAN_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_tongkuan_store(items):
+    _atomic_write_json(TONGKUAN_STORE, {"items": items})
+
+
+def run_tk_job(tid, link, shop, industry):
+    """拆解在后台线程跑：下载→切镜抽帧→转写→豆包拆解→存记录。"""
+    set_tk_job(tid, status="running", progress=5,
+               message="正在下载原视频…")
+    workdir = os.path.join(TONGKUAN_DIR, tid, "work")
+    try:
+        rec, _wd = decompose_douyin(link, shop, industry, workdir)
+    except Exception as e:
+        log_traceback("tongkuan")
+        set_tk_job(tid, status="error", progress=0,
+                   message=f"拆解失败：{e}")
+        return
+    rid = uuid.uuid4().hex[:12]
+    rec["id"] = rid
+    rec_dir = os.path.join(TONGKUAN_DIR, rid)
+    os.makedirs(rec_dir, exist_ok=True)
+    for name in ["cover.jpg"] + [s.get("frame", "")
+                                 for s in rec.get("shots", [])]:
+        if not name:
+            continue
+        src = os.path.join(workdir, "frames", name) \
+            if name != "cover.jpg" else os.path.join(workdir, "cover.jpg")
+        if os.path.exists(src):
+            shutil.copy(src, os.path.join(rec_dir, name))
+    shutil.rmtree(os.path.join(TONGKUAN_DIR, tid), ignore_errors=True)
+    items = load_tongkuan_store()
+    items.insert(0, rec)
+    save_tongkuan_store(items[:50])
+    set_tk_job(tid, status="done", progress=100, message="拆解完成",
+               record_id=rid)
 
 RUN_LOG = os.path.join(BASE, "run.log")
 
@@ -389,6 +462,8 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--word-subs", params.get("word_subs", "auto"),
            "--sub-style", params.get("sub_style", "auto"),
            "--images", img_dir, "--out", out_path, "--workdir", workdir]
+    if params.get("script_file"):
+        cmd += ["--script-file", params["script_file"]]
     log_path = os.path.join(os.path.dirname(out_path), "run.log")
     tail = []
     try:
@@ -649,6 +724,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"items": list_history()})
         if path == "/api/options":
             key, ws = load_dashscope()
+            dk, dep = load_doubao()
             return self.send_json({"industries": INDUSTRIES,
                                    "voices": VOICES,
                                    "edge_voices": EDGE_VOICES,
@@ -656,7 +732,23 @@ class Handler(BaseHTTPRequestHandler):
                                    "cosy_voices": COSY_VOICES,
                                    "cosy_voice_styles": COSY_VOICE_STYLES,
                                    "cosy_configured": bool(key and ws),
+                                   "doubao_configured": bool(dk and dep),
                                    "bgm_styles": BGM_STYLES})
+        if path == "/api/tongkuan/list":
+            return self.send_json({"items": load_tongkuan_store()})
+        m = re.match(r"^/api/tongkuan/status/([0-9a-f]+)$", path)
+        if m:
+            job = get_tk_job(m.group(1))
+            if not job:
+                return self.send_json({"error": "任务不存在"}, 404)
+            return self.send_json(job)
+        m = re.match(r"^/api/tongkuan/file/([0-9a-f]+)/"
+                     r"(cover\.jpg|shot_\d+\.jpg)$", path)
+        if m:
+            p = os.path.join(TONGKUAN_DIR, m.group(1), m.group(2))
+            if os.path.exists(p):
+                return self.send_file(p, "image/jpeg")
+            return self.send_json({"error": "not found"}, 404)
         if path == "/api/voices":
             # 声音库用：CosyVoice 系统音色 + 已克隆音色 + 默认音色。
             # cosy_configured 只告诉前端有没有配 key，key 本身绝不返回。
@@ -853,6 +945,52 @@ class Handler(BaseHTTPRequestHandler):
             store["default_voice"] = vid
             save_cloned_voices(store)
             return self.send_json({"ok": True})
+        if path == "/api/tongkuan/decompose":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            raw = str(data.get("link") or "")
+            link = extract_douyin_link(raw) or raw.strip()
+            if "douyin.com" not in link:
+                return self.send_json(
+                    {"error": "请粘贴抖音视频链接（也可以直接粘贴整段分享口令）"},
+                    400)
+            dk, dep = load_doubao()
+            if not dk or not dep:
+                return self.send_json(
+                    {"error": "还没配豆包：去火山引擎方舟控制台开通模型、"
+                              "创建推理接入点、创建 API Key，再填进电脑上 "
+                              "promo-video 文件夹里的 config.json"
+                              "（doubao_api_key、doubao_endpoint_id），"
+                              "重启服务就能用"}, 400)
+            prof = default_profile()
+            tid = uuid.uuid4().hex[:12]
+            set_tk_job(tid, status="queued", progress=0,
+                       message="排队中…", created=time.time())
+            threading.Thread(target=run_tk_job,
+                             args=(tid, link, (prof or {}).get("shop", ""),
+                                   (prof or {}).get("industry", "餐饮")),
+                             daemon=True).start()
+            return self.send_json({"id": tid})
+        if path == "/api/tongkuan/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            rid = str(data.get("id") or "")
+            items = [x for x in load_tongkuan_store()
+                     if str(x.get("id")) != rid]
+            save_tongkuan_store(items)
+            shutil.rmtree(os.path.join(TONGKUAN_DIR, rid),
+                          ignore_errors=True)
+            return self.send_json({"ok": True})
         if path != "/api/generate":
             return self.send_json({"error": "not found"}, 404)
         body = self.read_body()
@@ -882,6 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
             "bgm": f("bgm", "light"),
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
             "sub_style": f("sub_style", "auto"),
+            "custom_script": f("custom_script"),
         }
         if params["sub_style"] not in ("auto", "classic", "big",
                                        "quote", "boxed"):
@@ -909,8 +1048,10 @@ class Handler(BaseHTTPRequestHandler):
         if not params["shop"]:
             return self.send_json(
                 {"error": "还没有默认档案，请先去档案库新增并设为默认"}, 400)
-        if not params["need"]:
+        if not params["need"] and not params["custom_script"]:
             return self.send_json({"error": "请填写一句话需求"}, 400)
+        if not params["need"]:
+            params["need"] = "同款脚本"
         if not (MIN_MEDIA <= len(media) <= MAX_MEDIA):
             return self.send_json(
                 {"error": f"请上传 {MIN_MEDIA}–{MAX_MEDIA} 个素材（照片或视频）"}, 400)
@@ -928,6 +1069,12 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(img_dir, f"{i:02d}{ext}"), "wb") as fh:
                 fh.write(data)
         out_path = os.path.join(job_dir, "out.mp4")
+        script_file = ""
+        if params.get("custom_script"):
+            script_file = os.path.join(job_dir, "custom_script.txt")
+            with open(script_file, "w", encoding="utf-8") as fh:
+                fh.write(params["custom_script"])
+            params["script_file"] = script_file
         set_job(jid, status="queued", progress=0, message="排队中…",
                 created=time.time(), **params)
         threading.Thread(target=run_job,

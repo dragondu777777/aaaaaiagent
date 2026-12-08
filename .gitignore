@@ -11,6 +11,8 @@ __pycache__/
 *.pyc
 demo.mp4
 web/voices.json
+web/tongkuan/
+web/tongkuan.json
 web/clone_tmp/
 web/cert.pem
 web/key.pem

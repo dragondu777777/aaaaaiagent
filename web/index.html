@@ -428,7 +428,7 @@
       <div class="t2">上传照片视频就开剪</div>
       <div class="go2">立即生成 &gt;</div>
     </button>
-    <button type="button" class="func" data-view="templates">
+    <button type="button" class="func" data-view="tongkuan">
       <span class="fic" style="background:linear-gradient(135deg,#f59e0b,#f97316)">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
       </span>
@@ -479,6 +479,7 @@
   </div>
     <button type="button" class="media-note" id="curVoiceNote"></button>
     <button type="button" class="media-note" id="defaultArchBar"></button>
+    <div class="hint-box hidden" id="tkScriptNote" style="margin-bottom:10px">已用一键生同款的脚本生成，需求框可不填。<span class="again" id="tkScriptClear" style="margin-left:6px">不用同款脚本</span></div>
     <div id="mediaForm">
     <div class="card" id="uploadCard">
       <div class="step"><span class="n">1</span><span class="t">上传素材</span>
@@ -643,6 +644,52 @@
   <div id="templatesCardLib">
     <div class="sec-head"><span class="t">热门模板</span><span class="s">点一个就套上</span></div>
     <div class="tpl-grid tplGrid"></div>
+  </div>
+  </section>
+  <section class="view" id="view-tongkuan">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">一键生同款</span><span class="s">粘贴抖音链接，拆成同款脚本</span>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">粘贴抖音视频链接</span>
+      <span class="hint">拆解只学结构和套路，不拿原片画面</span></div>
+    <div class="mt"><textarea id="tkLink" placeholder="粘贴抖音分享链接，也可以直接粘贴整段分享口令" rows="2" style="width:100%;box-sizing:border-box;font-size:14px;padding:10px;border:1px solid var(--line);border-radius:10px;resize:vertical"></textarea></div>
+    <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn-pri" id="tkGo">开始拆解</button>
+      <span id="tkProg" style="font-size:13px;color:var(--sub)"></span>
+    </div>
+    <div class="hint-box hidden" id="tkHint">还没配豆包：去火山引擎方舟控制台开通模型、创建推理接入点、创建 API Key，再填进电脑上 promo-video 文件夹里的 config.json（doubao_api_key、doubao_endpoint_id），重启服务就能用。key 不要发给任何人。</div>
+    <div class="err hidden" id="tkErr"></div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">2</span><span class="t">选个行业模板直接套</span>
+      <span class="hint">不想拆视频，就用模板</span></div>
+    <button type="button" class="btn-sec" data-view="templates">去挑模板 &gt;</button>
+  </div>
+  <div class="card hidden" id="tkResult">
+    <div class="step"><span class="n">✓</span><span class="t">拆解完成</span></div>
+    <div style="display:flex;gap:10px;margin-top:8px">
+      <img id="tkCover" src="" alt="" style="width:84px;height:150px;object-fit:cover;border-radius:8px;background:#eee">
+      <div style="flex:1;min-width:0">
+        <div id="tkTitle" style="font-size:14px;font-weight:600;line-height:1.4"></div>
+        <div id="tkMeta" style="font-size:12px;color:var(--faint);margin-top:4px"></div>
+      </div>
+    </div>
+    <div class="mt"><div class="lbl">分镜</div><div id="tkShots"></div></div>
+    <div class="mt"><div class="lbl">开头钩子</div><div id="tkHook" style="font-size:14px;line-height:1.6"></div></div>
+    <div class="mt"><div class="lbl">节奏 / 音乐 / 文案风格</div><div id="tkAnalysis" style="font-size:13px;color:var(--sub);line-height:1.6"></div></div>
+    <div class="mt"><div class="lbl">同款脚本（已按你的店改写）</div>
+      <pre id="tkScript" style="white-space:pre-wrap;font-size:14px;line-height:1.7;margin:0"></pre>
+      <div class="row" style="margin-top:8px;display:flex;gap:8px">
+        <button type="button" class="btn-sec" id="tkCopy">复制脚本</button>
+        <button type="button" class="btn-pri" id="tkUse">用我的素材生成同款</button>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">≡</span><span class="t">我的拆解</span></div>
+    <div id="tkHistory"></div>
   </div>
   </section>
   <section class="view" id="view-learn">
@@ -846,6 +893,7 @@ function showView(name) {
   if (name === "works") loadHistory();
   if (name === "voice") updateVoiceLine();
   if (name === "media") updateDefaultBar();
+  if (name === "tongkuan") loadTkHistory();
 }
 document.querySelectorAll("[data-view]").forEach(el => {
   el.addEventListener("click", () => showView(el.dataset.view));
@@ -1018,6 +1066,7 @@ async function init() {
       const vj = await fetchJson("/api/voices");
       cloned = vj.cloned || [];
       $("cosyHint").classList.toggle("hidden", vj.cosy_configured !== false);
+      $("tkHint").classList.toggle("hidden", o.doubao_configured !== false);
       if (vj.default_voice) defaultVoice = vj.default_voice;
       cloned.forEach(c => { voiceNames[c.id] = c.name; });
     } catch (e) { /* 声音库接口失败不影响主流程 */ }
@@ -1320,6 +1369,121 @@ function setStage(pct) {
   });
 }
 
+/* ============ 一键生同款 ============ */
+let customScript = "";
+let tkCurrent = null;
+
+function showTkErr(msg) {
+  const el = $("tkErr");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function tkShotHtml(s, rid) {
+  const img = s.frame ? `<img src="/api/tongkuan/file/${rid}/${esc(s.frame)}" style="width:52px;height:92px;object-fit:cover;border-radius:6px;background:#eee" alt="">` : "";
+  return `<div style="display:flex;gap:10px;margin-top:10px">
+    ${img}<div style="flex:1;min-width:0">
+      <div style="font-size:12px;color:var(--faint)">${Number(s.start).toFixed(1)}s – ${Number(s.end).toFixed(1)}s${s.camera ? " · " + esc(s.camera) : ""}</div>
+      <div style="font-size:13px;line-height:1.5;margin-top:2px">${esc(s.visual || "")}</div>
+      <div style="font-size:13px;color:var(--sub);line-height:1.5">${esc(s.narration || "")}</div>
+    </div></div>`;
+}
+
+function renderTk(rec) {
+  tkCurrent = rec;
+  $("tkResult").classList.remove("hidden");
+  $("tkCover").src = "/api/tongkuan/file/" + rec.id + "/cover.jpg";
+  $("tkTitle").textContent = rec.title || "未命名视频";
+  $("tkMeta").textContent = (rec.author ? "作者：" + rec.author + " · " : "") + "时长" + (rec.duration || 0) + "秒 · 点赞" + (rec.like_count || 0);
+  $("tkShots").innerHTML = (rec.shots || []).map(s => tkShotHtml(s, rec.id)).join("");
+  $("tkHook").textContent = rec.hook || "";
+  $("tkAnalysis").textContent = [rec.pacing, rec.music, rec.copy_style].filter(Boolean).join("；");
+  $("tkScript").textContent = rec.adapted_script || "";
+  $("tkResult").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+async function loadTkHistory() {
+  try {
+    const j = await fetchJson("/api/tongkuan/list");
+    const items = j.items || [];
+    $("tkHistory").innerHTML = items.length ? items.map(r => `
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+        <img src="/api/tongkuan/file/${r.id}/cover.jpg" style="width:40px;height:70px;object-fit:cover;border-radius:6px;background:#eee" alt="">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.title || "未命名视频")}</div>
+          <div style="font-size:12px;color:var(--faint)">${esc(r.author || "")} · ${r.duration || 0}秒</div>
+        </div>
+        <button type="button" class="btn-sec" data-tk-open="${r.id}">打开</button>
+        <button type="button" class="btn-sec" data-tk-del="${r.id}" style="color:#dc2626">删除</button>
+      </div>`).join("") : `<div style="font-size:13px;color:var(--faint);margin-top:8px">还没有拆解记录</div>`;
+    document.querySelectorAll("[data-tk-open]").forEach(b => {
+      b.onclick = () => {
+        const r = items.find(x => x.id === b.dataset.tkOpen);
+        if (r) renderTk(r);
+      };
+    });
+    document.querySelectorAll("[data-tk-del]").forEach(b => {
+      b.onclick = async () => {
+        if (!confirm("删除这条拆解记录？")) return;
+        await fetch("/api/tongkuan/delete", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: b.dataset.tkDel})});
+        loadTkHistory();
+      };
+    });
+  } catch (e) { /* 拆解列表失败不影响主流程 */ }
+}
+
+$("tkGo").onclick = async () => {
+  const link = $("tkLink").value.trim();
+  $("tkErr").classList.add("hidden");
+  if (!link) return showTkErr("请先粘贴抖音视频链接");
+  $("tkGo").disabled = true;
+  $("tkProg").textContent = "正在提交…";
+  let tid;
+  try {
+    const r = await fetch("/api/tongkuan/decompose", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({link})});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "提交失败");
+    tid = j.id;
+  } catch (e) { $("tkGo").disabled = false; $("tkProg").textContent = ""; return showTkErr(e.message); }
+  const timer = setInterval(async () => {
+    try {
+      const j = await fetchJson("/api/tongkuan/status/" + tid);
+      $("tkProg").textContent = j.message || "拆解中…";
+      if (j.status === "done") {
+        clearInterval(timer);
+        $("tkGo").disabled = false;
+        $("tkProg").textContent = "";
+        const list = await fetchJson("/api/tongkuan/list");
+        const rec = (list.items || []).find(x => x.id === j.record_id);
+        if (rec) renderTk(rec);
+        loadTkHistory();
+      } else if (j.status === "error") {
+        clearInterval(timer);
+        $("tkGo").disabled = false;
+        $("tkProg").textContent = "";
+        showTkErr(j.message || "拆解失败");
+      }
+    } catch (e) { clearInterval(timer); $("tkGo").disabled = false; $("tkProg").textContent = ""; showTkErr("连不上本机服务"); }
+  }, 2000);
+};
+
+$("tkCopy").onclick = () => {
+  const t = $("tkScript").textContent;
+  if (t) copyText(t, $("tkCopy"));
+};
+
+$("tkUse").onclick = () => {
+  if (!tkCurrent || !tkCurrent.adapted_script) return;
+  customScript = tkCurrent.adapted_script;
+  $("tkScriptNote").classList.remove("hidden");
+  showView("media");
+};
+
+$("tkScriptClear").onclick = () => {
+  customScript = "";
+  $("tkScriptNote").classList.add("hidden");
+};
+
 $("go").onclick = async () => {
   $("err").classList.add("hidden");
   $("errDetail").classList.add("hidden");
@@ -1328,7 +1492,7 @@ $("go").onclick = async () => {
   const prof = defaultProf();
   if (picked.length < 3) return showErr("请先选 3–8 个素材（照片或视频）");
   if (!prof) return showErr("还没有默认档案，请先去档案库新增并设为默认");
-  if (!need) return showErr("请填写一句话需求");
+  if (!need && !customScript) return showErr("请填写一句话需求");
   if (previewAudio) previewAudio.pause();
 
   $("go").disabled = true;
@@ -1344,6 +1508,7 @@ $("go").onclick = async () => {
   fd.append("word_subs", $("wordSubs").checked ? "on" : "off");
   fd.append("sub_style", subStyle);
   fd.append("duration", String(duration));
+  if (customScript) fd.append("custom_script", customScript);
   picked.forEach(f => fd.append("media", f));
   let id;
   try {

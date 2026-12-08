@@ -314,6 +314,317 @@ def load_dashscope():
     return key, ws
 
 
+def load_dashscope():
+    """阿里云百炼（DashScope）配置：(api_key, workspace_id)。
+    config.json 的 dashscope_api_key / dashscope_workspace_id，
+    或环境变量 DASHSCOPE_API_KEY / DASHSCOPE_WORKSPACE_ID。
+    没配返回 ("", "")，调用方回退，不报错。"""
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    key = (os.environ.get("DASHSCOPE_API_KEY")
+           or cfg.get("dashscope_api_key") or "").strip()
+    ws = (os.environ.get("DASHSCOPE_WORKSPACE_ID")
+          or cfg.get("dashscope_workspace_id") or "").strip()
+    return key, ws
+
+
+# ---------- 豆包（火山方舟，一键生同款的拆解用） ----------
+# 依据：火山方舟官方文档（2026-12-08 核对）——模型 doubao-seed-2-1-pro
+# 在推荐模型中同时列于文本生成和视觉理解两类，上下文 1024K，一次塞
+# 10–12 张关键帧 + 转写文本 + 元数据更保险；1.6 系列逐步下线不用。
+# 调用走方舟 OpenAI 兼容接口，model 字段填推理接入点 ID（ep- 开头）。
+# 配置在 config.json 里配（doubao_api_key / doubao_endpoint_id），或设
+# 环境变量 DOUBAO_API_KEY / DOUBAO_ENDPOINT_ID；绝不进仓库。
+# 注意：拆解没有可回退的模型——没配 key/接入点时入口明确提示，不静默。
+DOUBAO_BASE = "https://ark.cn-beijing.volces.com/api/v3"
+DOUBAO_TIMEOUT = 180
+
+
+def load_doubao():
+    """豆包（火山方舟）配置：(api_key, endpoint_id)。
+    没配返回 ("", "")。"""
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    key = (os.environ.get("DOUBAO_API_KEY")
+           or cfg.get("doubao_api_key") or "").strip()
+    ep = (os.environ.get("DOUBAO_ENDPOINT_ID")
+          or cfg.get("doubao_endpoint_id") or "").strip()
+    return key, ep
+
+
+def doubao_chat(key, endpoint, messages, max_tokens=4000):
+    """调豆包 Chat Completions（OpenAI 兼容），返回 message.content 文本。
+    messages 里可含 image_url（base64 data URL）做视觉理解。"""
+    import requests
+    body = {"model": endpoint, "messages": messages,
+            "temperature": 0.3, "max_tokens": max_tokens}
+    try:
+        r = requests.post(DOUBAO_BASE + "/chat/completions",
+                          headers={"Content-Type": "application/json",
+                                   "Authorization": f"Bearer {key}"},
+                          json=body, timeout=DOUBAO_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"豆包调用失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError(f"豆包调用失败（{r.status_code}）："
+                           + r.text[:300])
+    try:
+        data = r.json()
+        return data["choices"][0]["message"]["content"]
+    except Exception as e:
+        raise RuntimeError(f"豆包返回解析失败：{e}")
+
+
+def _doubao_json(text):
+    """从豆包返回里抠 JSON（允许外面包一层 ```json 围栏或解释文字）。"""
+    if not text:
+        raise RuntimeError("豆包返回为空")
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*(.*?)\s*```", t, re.S)
+    if m:
+        t = m.group(1).strip()
+    else:
+        i, j = t.find("{"), t.rfind("}")
+        if i >= 0 and j > i:
+            t = t[i:j + 1]
+    return json.loads(t)
+
+
+def asr_transcribe(wav_path):
+    """DashScope Paraformer 实时语音识别：直接传本地 wav 文件识别。
+    依据：官方 Python SDK 文档——recognize_file 针对本地文件识别，
+    SDK 自动分块发送音频，不需要公网 URL。需要 dashscope SDK
+    （dashscope 依赖包合并进 site-packages 后可用）。
+    返回 [(begin_sec, end_sec, text)]，按时间排序。"""
+    key, ws = load_dashscope()
+    if not key or not ws:
+        raise RuntimeError(
+            "语音转文字需要阿里云 DashScope key（config.json 里已配 CosyVoice 的那组），"
+            "请先确认声音库的阿里云音色能用")
+    try:
+        import dashscope
+    except ImportError:
+        raise RuntimeError(
+            "缺少 dashscope 依赖包：请把 dashscope 依赖包合并进 "
+            "python\\Lib\\site-packages 后重启服务")
+    sents = []
+    try:
+        client = dashscope.Client(api_key=key, workspace=ws,
+                                  region="cn-beijing")
+        events = client.audio.asr.recognize_file(
+            wav_path, model="paraformer-realtime-v2", format="wav",
+            sample_rate=16000,
+            parameters={"language_hints": ["zh", "en"]})
+        for ev in events:
+            if isinstance(ev, dict):
+                payload = ev.get("payload") or {}
+            else:
+                payload = getattr(ev, "payload", None) or {}
+                if not isinstance(payload, dict):
+                    try:
+                        payload = dict(payload)
+                    except Exception:
+                        payload = {}
+            out = payload.get("output") or {}
+            sent = out.get("sentence") or {}
+            text = (sent.get("text") or "").strip()
+            if not text:
+                continue
+            if not sent.get("sentence_end"):
+                continue
+            sents.append((float(sent.get("begin_time", 0)) / 1000.0,
+                          float(sent.get("end_time", 0)) / 1000.0, text))
+    except Exception as e:
+        raise RuntimeError(f"语音转文字失败：{e}")
+    sents.sort()
+    return sents
+
+
+def extract_douyin_link(text):
+    """从粘贴内容（链接、短链、整段分享口令）里提取抖音视频链接。"""
+    if not text:
+        return ""
+    m = re.search(r"https?://[^\s\"'<>]+douyin\.com[^\s\"'<>]*",
+                  text)
+    if m:
+        return m.group(0).rstrip(".,;!?)]}")
+    return ""
+
+
+def download_douyin(link, workdir):
+    """yt-dlp 拉取抖音公开视频：返回 (视频路径, 元数据 dict)。
+    带水印也可以——只做分析，不复用原片画面。需要 yt-dlp 依赖包。
+    抖音反爬/视频非公开/被删时抛错，调用方给中文提示。"""
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError(
+            "缺少 yt-dlp 依赖包：请把 yt-dlp 依赖包合并进 "
+            "python\\Lib\\site-packages 后重启服务")
+    os.makedirs(workdir, exist_ok=True)
+    outtmpl = os.path.join(workdir, "source.%(ext)s")
+    opts = {"format": "best[ext=mp4]/best", "outtmpl": outtmpl,
+            "quiet": True, "noplaylist": True, "socket_timeout": 30,
+            "retries": 2, "no_warnings": True}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(link, download=True)
+    except Exception as e:
+        raise RuntimeError(f"抖音视频拉取失败：{e}——请检查链接是否能打开、"
+                           "视频是否公开；换个链接再试")
+    if not info:
+        raise RuntimeError("抖音视频拉取失败：没拿到视频信息，换个链接再试")
+    path = None
+    for f in sorted(os.listdir(workdir)):
+        if f.startswith("source.") and f.lower().endswith(
+                (".mp4", ".mov", ".webm", ".mkv")):
+            path = os.path.join(workdir, f)
+            break
+    if not path or not os.path.exists(path):
+        raise RuntimeError("抖音视频拉取失败：文件没下载下来，换个链接再试")
+    meta = {"title": info.get("title") or "",
+            "author": info.get("uploader") or "",
+            "duration": float(info.get("duration") or 0),
+            "like_count": int(info.get("like_count") or 0),
+            "view_count": int(info.get("view_count") or 0)}
+    return path, meta
+
+
+DECOMPOSE_PROMPT = (
+    "你是一名短视频拆解师。下面是一条抖音探店/种草视频的关键帧（按时间顺序）"
+    "和语音转写文本。请只输出一个 JSON 对象，不要解释，不要围栏以外的文字：\n"
+    "{\"shots\": [{\"start\": 秒, \"end\": 秒, \"visual\": \"这镜画面里有什么\", "
+    "\"narration\": \"这镜说的口播原文\", \"camera\": \"运镜/节奏，如推近、切换快\"}], "
+    "\"hook\": \"开头3秒怎么抓人，一句话\", "
+    "\"pacing\": \"整体节奏，一句话\", "
+    "\"music\": \"音乐氛围，一句话\", "
+    "\"copy_style\": \"文案风格，一句话\", "
+    "\"adapted_script\": \"按同样结构和钩子套路、为【{shop}】（{industry}）改写的口播文案，"
+    "不要照抄原文案，每句15字以内，用句号分隔\"}\n"
+    "要求：shots 按关键帧顺序，每镜起止时间对齐转写时间戳；narration 用转写原文，"
+    "不要编造没有说过的话；adapted_script 只写口播正文。"
+)
+
+
+def decompose_douyin(link, shop, industry, workdir):
+    """一键生同款拆解：链接 → 下载 → 切镜抽帧 → 转写 → 豆包视觉拆解 →
+    同款脚本。返回记录 dict（不含本地绝对路径，供网页端保存展示）。
+    workdir 下的 frames/、audio.wav、cover.jpg 由调用方安置。"""
+    key, endpoint = load_doubao()
+    if not key or not endpoint:
+        raise RuntimeError(
+            "还没配豆包：去火山引擎方舟控制台开通模型、创建推理接入点、"
+            "创建 API Key，再填进 config.json（doubao_api_key、"
+            "doubao_endpoint_id），重启服务就能用")
+    os.makedirs(workdir, exist_ok=True)
+    video, meta = download_douyin(link, workdir)
+    dur = probe_duration(video) or meta.get("duration") or 0
+    if dur <= 0:
+        raise RuntimeError("拿不到原视频时长，拆解失败，换个链接再试")
+    # 1) 切镜：场景切换点 → 镜头段；超过 12 镜合并最短的相邻段。
+    cuts = detect_scenes(video)
+    bounds = [0.0] + [c for c in cuts if 0.5 < c < dur - 0.5] + [dur]
+    bounds = sorted(set(round(b, 3) for b in bounds))
+    while len(bounds) - 1 > 12:
+        gaps = [(bounds[i + 1] - bounds[i], i)
+                for i in range(len(bounds) - 1)]
+        _, k = min(gaps)
+        del bounds[k + 1]
+    # 2) 每镜中间抽一帧 480 宽小图；首帧做封面。
+    frames_dir = os.path.join(workdir, "frames")
+    os.makedirs(frames_dir, exist_ok=True)
+    frames = []
+    for i in range(len(bounds) - 1):
+        mid = (bounds[i] + bounds[i + 1]) / 2
+        out = os.path.join(frames_dir, f"shot_{i + 1:02d}.jpg")
+        r = subprocess.run(
+            [FFMPEG, "-y", "-ss", f"{mid:.3f}", "-i", rel(video),
+             "-frames:v", "1", "-vf", "scale=480:-1", "-q:v", "5",
+             rel(out)], capture_output=True, text=True, cwd=BASE,
+            encoding="utf-8", errors="replace")
+        if r.returncode == 0 and os.path.exists(out):
+            frames.append(out)
+    if not frames:
+        raise RuntimeError("抽帧失败，拆解中断，换个链接再试")
+    shutil.copy(frames[0], os.path.join(workdir, "cover.jpg"))
+    # 3) 音频转文字（16kHz 单声道 wav；超过 300 秒只取前 300 秒）。
+    wav = os.path.join(workdir, "audio.wav")
+    r = subprocess.run(
+        [FFMPEG, "-y", "-i", rel(video), "-vn", "-ac", "1", "-ar",
+         "16000", "-sample_fmt", "s16", "-t", "300", rel(wav)],
+        capture_output=True, text=True, cwd=BASE,
+        encoding="utf-8", errors="replace")
+    sents = []
+    if r.returncode == 0 and os.path.exists(wav):
+        try:
+            sents = asr_transcribe(wav)
+        except Exception as e:
+            print(f"拆解：转写失败（{e}），继续只按画面拆解", flush=True)
+    transcript = "\n".join(
+        f"[{b:.1f}-{e:.1f}s] {t}" for b, e, t in sents)
+    # 4) 豆包视觉拆解：关键帧 + 转写 + 元数据，一次出分镜和同款脚本。
+    content = [{"type": "text", "text": DECOMPOSE_PROMPT.replace(
+        "{shop}", shop or "这家店").replace(
+            "{industry}", industry or "餐饮")},
+        {"type": "text", "text":
+         f"原视频：标题《{meta.get('title') or ''}》作者{meta.get('author') or ''}"
+         f"时长{dur:.0f}秒 点赞{meta.get('like_count') or 0}\n"
+         f"镜头段（秒）：{bounds}\n语音转写：\n{transcript or '（无转写）'}"}]
+    for fp in frames:
+        with open(fp, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        content.append({"type": "image_url", "image_url": {
+            "url": f"data:image/jpeg;base64,{b64}"}})
+    raw = doubao_chat(key, endpoint,
+                      [{"role": "user", "content": content}])
+    try:
+        data = _doubao_json(raw)
+    except Exception:
+        raw2 = doubao_chat(key, endpoint, [
+            {"role": "user", "content": content},
+            {"role": "user", "content": "只输出 JSON 对象，不要任何解释文字。"}])
+        data = _doubao_json(raw2)
+    shots = data.get("shots") or []
+    if not shots:
+        raise RuntimeError("豆包拆解没有返回分镜，请重试一次")
+    norm_shots = []
+    for i, s in enumerate(shots):
+        norm_shots.append({
+            "start": float(s.get("start") or bounds[min(i, len(bounds) - 2)]),
+            "end": float(s.get("end") or bounds[min(i + 1, len(bounds) - 1)]),
+            "visual": str(s.get("visual") or ""),
+            "narration": str(s.get("narration") or ""),
+            "camera": str(s.get("camera") or ""),
+            "frame": f"shot_{i + 1:02d}.jpg" if i < len(frames) else ""})
+    rec = {"link": link,
+           "title": meta.get("title") or "",
+           "author": meta.get("author") or "",
+           "duration": round(dur, 1),
+           "like_count": meta.get("like_count") or 0,
+           "view_count": meta.get("view_count") or 0,
+           "cover": "cover.jpg",
+           "shots": norm_shots,
+           "hook": str(data.get("hook") or ""),
+           "pacing": str(data.get("pacing") or ""),
+           "music": str(data.get("music") or ""),
+           "copy_style": str(data.get("copy_style") or ""),
+           "adapted_script": str(data.get("adapted_script") or ""),
+           "created": int(time.time())}
+    return rec, workdir
+
+
 def load_cloned_voices():
     """读 web/voices.json：{"default_voice": id|None,
     "cloned": [{id, name, created, model, source}]}。
@@ -1960,7 +2271,17 @@ def main():
                     help="音色复刻：给克隆音色起的名字")
     ap.add_argument("--delete-voice", default="",
                     help="删除远端复刻音色（尽力而为，失败不报错）")
+    ap.add_argument("--script-file", default="",
+                    help="同款脚本：直接用文件里的口播文案，跳过模板/大模型写文案")
+    ap.add_argument("--decompose", default="",
+                    help="一键生同款拆解：抖音视频链接，拆解完打印 JSON 后退出")
     a = ap.parse_args()
+
+    if a.decompose:
+        rec, _wd = decompose_douyin(a.decompose, a.shop, a.industry,
+                                    a.workdir)
+        print(json.dumps(rec, ensure_ascii=False), flush=True)
+        return
 
     if a.delete_voice:
         ok = cosyvoice_delete_voice(a.delete_voice)
@@ -1985,8 +2306,16 @@ def main():
     if not media:
         sys.exit("素材文件夹里没有图片或视频")
 
-    script, titles = write_script_and_titles(
-        a.shop, a.need, a.industry, a.price, a.address, a.duration)
+    if a.script_file:
+        with open(a.script_file, encoding="utf-8") as f:
+            script = f.read().strip()
+        if not script:
+            sys.exit("同款脚本文件是空的")
+        titles = template_titles(a.shop, a.industry)
+        print("文案来源：同款脚本（一键生同款）", flush=True)
+    else:
+        script, titles = write_script_and_titles(
+            a.shop, a.need, a.industry, a.price, a.address, a.duration)
     print("口播文案：", script, flush=True)
     target = a.duration
     print(f"目标时长 {target}s，文案 {len(script)} 字，成片时长按档位保证"
