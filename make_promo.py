@@ -1896,9 +1896,9 @@ def preview_voice(voice, out):
 def expansion_sentences(script, industry, needed_chars, eff_speed=1.0):
     """从行业 extras/scene/cta 里取文案里没用过的句子，补足缺口字数。
     只用已有的通用卖点句，不编价格/优惠/地址。
-    取多少句看语速留的余地：语速已快（没多少加速余地）时宁可少补一点，
-    补少了还能靠调慢语速救回来；补多了在 1.5 上限就救不回来了。
-    语速已慢时反过来，宁可多补一点。"""
+    取多少句：取总字数最接近缺口的前缀。多补少补都由后面的调速兜底，
+    整句粒度下“最接近”比“刚好够”更不容易一次补过头（补多了调速
+    不一定拉得回来）。并列时取少补的那边。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     pool = list(ind.get("extra", []))
     if ind.get("scene"):
@@ -1915,23 +1915,9 @@ def expansion_sentences(script, industry, needed_chars, eff_speed=1.0):
     for s in pool:
         total += len(s)
         sums.append(total)
-    prefer_under = (eff_speed - 0.7) > (1.5 - eff_speed)
-    if prefer_under:
-        # 取总字数最接近、但不超过缺口的前缀；一句都不够就取最少的一句
-        best = None
-        for i, t in enumerate(sums):
-            if t <= needed_chars:
-                best = i
-        if best is None:
-            return pool[:1]
-        return pool[:best + 1]
-    best = None
-    for i, t in enumerate(sums):
-        if t >= needed_chars:
-            best = i
-            break
-    if best is None:
-        return pool
+    best = min(range(len(sums)),
+               key=lambda i: (abs(sums[i] - needed_chars),
+                              sums[i] - needed_chars))
     return pool[:best + 1]
 
 
@@ -2038,8 +2024,10 @@ def main():
     expanded = False
     if dur < target - 2:
         # 1) 扩写文案再重配一次：按实测语速算缺口字数，补没用过的卖点句。
+        # 不再多加 10 字缓冲：整句粒度下多补一句就可能一次补过头
+        # （实测 30s 档补 67 字直接冲到 34.2s），少补的缺口调速能救回来。
         cps = len(script) / dur if dur > 0 else 4.5
-        need_chars = int((target - dur) * cps) + 10
+        need_chars = int((target - dur) * cps)
         extra = expansion_sentences(script, a.industry, need_chars,
                                     eff_speed)
         if extra:
@@ -2052,35 +2040,39 @@ def main():
                 wav, sub, dur, tts_info = _do_tts(script, eff_speed)
             except Exception as e:
                 sys.exit(f"配音失败，无法生成带声音的成片：{e}")
-    # 2) 调语速重配：最多两轮——先按比例算一次，仍不够就直接推到
-    # 上下限兜底（Piper 语速缩放不是线性的，按比例算一次往往不够）。
-    for round_no in range(2):
-        if dur < target - 2 and eff_speed > 0.7:
-            ns = (max(0.7, eff_speed * dur / target) if round_no == 0
-                  else 0.7)
-            if ns >= eff_speed - 0.01:
-                break
-            eff_speed = ns
-            print(f"仍短（{dur:.1f}s），语速调到 {eff_speed:.2f} 再配一次",
-                  flush=True)
-            try:
-                wav, sub, dur, tts_info = _do_tts(script, eff_speed)
-            except Exception as e:
-                sys.exit(f"配音失败，无法生成带声音的成片：{e}")
-        elif dur > target + 2 and eff_speed < 1.5:
-            ns = (min(1.5, eff_speed * dur / target) if round_no == 0
-                  else 1.5)
-            if ns <= eff_speed + 0.01:
-                break
-            eff_speed = ns
-            print(f"配音 {dur:.1f}s 比目标 {target}s 长，语速调到"
-                  f" {eff_speed:.2f} 再配一次", flush=True)
-            try:
-                wav, sub, dur, tts_info = _do_tts(script, eff_speed)
-            except Exception as e:
-                sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+    # 2) 调语速重配：最多四轮二分逼近。实测语速缩放不是线性的——句间停顿
+    # 不跟着语速变，按比例一步算不准（30s 档 1.14 倍速只从 34.2s 降到
+    # 33.1s），所以记下“偏长/偏短”的两个语速边界取中点，几轮贴到目标。
+    lo = None  # 试过、还偏长的语速下界（还得再快）
+    hi = None  # 试过、还偏短的语速上界（还得再慢）
+    if dur > target + 2:
+        lo = eff_speed
+    elif dur < target - 2:
+        hi = eff_speed
+    for _round in range(4):
+        if abs(dur - target) <= 2:
+            break
+        if lo is not None and hi is not None:
+            ns = round((lo + hi) / 2, 2)
+        elif lo is not None:
+            ns = min(1.5, round(lo * 1.25, 2))
+        elif hi is not None:
+            ns = max(0.7, round(hi * 0.8, 2))
         else:
             break
+        if abs(ns - eff_speed) < 0.01:
+            break
+        eff_speed = ns
+        print(f"时长 {dur:.1f}s（目标 {target}s），语速调到 "
+              f"{eff_speed:.2f} 再配一次", flush=True)
+        try:
+            wav, sub, dur, tts_info = _do_tts(script, eff_speed)
+        except Exception as e:
+            sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+        if dur > target + 2:
+            lo = eff_speed if lo is None else max(lo, eff_speed)
+        elif dur < target - 2:
+            hi = eff_speed if hi is None else min(hi, eff_speed)
     if abs(dur - target) > 2:
         reasons = []
         if dur < target:
