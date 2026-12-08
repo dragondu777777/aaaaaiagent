@@ -17,3 +17,4 @@ web/clone_tmp/
 web/cert.pem
 web/key.pem
 web/cert_ip.txt
+cookies.txt

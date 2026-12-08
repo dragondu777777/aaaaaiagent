@@ -466,6 +466,11 @@ def extract_douyin_link(text):
 def download_douyin(link, workdir):
     """yt-dlp 拉取抖音公开视频：返回 (视频路径, 元数据 dict)。
     带水印也可以——只做分析，不复用原片画面。需要 yt-dlp 依赖包。
+    抖音反爬：越来越多的视频要新鲜的浏览器 cookies 才能拉，没有就报
+    “Fresh cookies are needed”。用户在电脑浏览器里打开 douyin.com，
+    用 “Get cookies.txt LOCALLY” 扩展导出 cookies.txt，放到 promo-video
+    文件夹（和 启动.bat 同级），重启服务即可；cookies 会过期，失效了
+    重新导一份。cookies.txt 绝不进仓库、不发给任何人。
     抖音反爬/视频非公开/被删时抛错，调用方给中文提示。"""
     try:
         import yt_dlp
@@ -478,10 +483,20 @@ def download_douyin(link, workdir):
     opts = {"format": "best[ext=mp4]/best", "outtmpl": outtmpl,
             "quiet": True, "noplaylist": True, "socket_timeout": 30,
             "retries": 2, "no_warnings": True}
+    cookiefile = os.path.join(BASE, "cookies.txt")
+    if os.path.exists(cookiefile):
+        opts["cookiefile"] = cookiefile
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(link, download=True)
     except Exception as e:
+        msg = str(e)
+        if "cookie" in msg.lower() or "Fresh cookies" in msg:
+            raise RuntimeError(
+                "抖音要新鲜的浏览器 cookies 才能拉这条视频：电脑浏览器打开 "
+                "douyin.com，用 “Get cookies.txt LOCALLY” 扩展导出 "
+                "cookies.txt，放到 promo-video 文件夹（和 启动.bat 同级），"
+                "重启服务后再试；cookies 过期了就重新导一份")
         raise RuntimeError(f"抖音视频拉取失败：{e}——请检查链接是否能打开、"
                            "视频是否公开；换个链接再试")
     if not info:
