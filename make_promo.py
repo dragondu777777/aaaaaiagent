@@ -651,6 +651,7 @@ def _decompose_video(video, meta, link, shop, industry, workdir):
     rec = {"link": link,
            "title": meta.get("title") or "",
            "author": meta.get("author") or "",
+           "industry": industry or "",
            "duration": round(dur, 1),
            "like_count": meta.get("like_count") or 0,
            "view_count": meta.get("view_count") or 0,
