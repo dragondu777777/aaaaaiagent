@@ -485,10 +485,13 @@ def download_douyin(link, workdir):
     """yt-dlp 拉取抖音公开视频：返回 (视频路径, 元数据 dict)。
     带水印也可以——只做分析，不复用原片画面。需要 yt-dlp 依赖包。
     cookies 按顺序试：① promo-video 文件夹里的 cookies.txt（手动导出，
-    最稳）；② Edge 浏览器里登录的抖音 cookies（自动取）；③ Chrome
-    浏览器。抖音反爬会变，哪天这三路都拉不下来，就直接传视频文件
-    拆解（网页端“一键生同款”里有上传入口），不走链接。
-    视频非公开/被删/网络问题时抛错，调用方给中文提示。"""
+    最稳）；② Firefox 浏览器里登录的抖音 cookies（自动取，Firefox 的
+    cookies 文件不走 Chrome 系的应用绑定加密，能读出来）；③ 不带
+    cookies。注意：Chrome 127 起和新版 Edge 用了应用绑定加密，yt-dlp
+    在 Windows 上解不开它们的 cookies，自动取这条路是死的，别指望；
+    手动导出的 cookies.txt 是浏览器自己解密后吐出来的，不受影响。
+    三路都拉不下来就直接传视频文件拆解（网页端“一键生同款”里有
+    上传入口），不走链接。视频非公开/被删/网络问题时抛错。"""
     try:
         import yt_dlp
     except ImportError:
@@ -500,8 +503,7 @@ def download_douyin(link, workdir):
     cookiefile = os.path.join(BASE, "cookies.txt")
     if os.path.exists(cookiefile):
         attempts.append({"cookiefile": cookiefile})
-    for browser in ("edge", "chrome"):
-        attempts.append({"cookiesfrombrowser": (browser,)})
+    attempts.append({"cookiesfrombrowser": ("firefox",)})
     attempts.append({})
     last_err = None
     info = None
@@ -518,12 +520,13 @@ def download_douyin(link, workdir):
             continue
     if not info:
         raise RuntimeError(
-            "抖音要新鲜的浏览器 cookies 才能拉这条视频：① 在 Edge 或 "
-            "Chrome 里登录抖音再试一次（自动取）；② 电脑浏览器打开 "
-            "douyin.com，用 “Get cookies.txt LOCALLY” 扩展导出 "
-            "cookies.txt，放到 promo-video 文件夹（和 启动.bat 同级），"
-            "重启服务后再试；③ 不想折腾就直接传视频文件拆解（一键生同款"
-            "页面里有上传入口）")
+            "抖音要新鲜的浏览器 cookies 才能拉这条视频，自动取行不通："
+            "Chrome 和新版 Edge 的 cookies 加密后程序解不开，登录了也白搭。"
+            "两条路：① 电脑浏览器打开 douyin.com，用 “Get cookies.txt "
+            "LOCALLY” 扩展导出 cookies.txt，放到 promo-video 文件夹（和 "
+            "启动.bat 同级），重启服务后再试；② 装个 Firefox，在里面登录"
+            "抖音再试（Firefox 的 cookies 能自动读出来）；③ 不想折腾就"
+            "直接传视频文件拆解（一键生同款页面里有上传入口）")
     path = None
     for f in sorted(os.listdir(workdir)):
         if f.startswith("source.") and f.lower().endswith(
