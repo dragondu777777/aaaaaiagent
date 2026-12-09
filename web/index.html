@@ -47,6 +47,8 @@
   /* ---------- 4 个圆形入口 ---------- */
   .entries{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;
         background:var(--card);border-radius:var(--r);padding:16px 8px 13px;margin-bottom:12px;box-shadow:var(--shadow)}
+  .entries3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
+        background:var(--card);border-radius:var(--r);padding:16px 8px 13px;margin-bottom:12px;box-shadow:var(--shadow)}
   .entry{text-align:center;cursor:pointer;background:none;border:0;font-family:inherit;padding:0}
   .entry .cir{width:52px;height:52px;border-radius:50%;margin:0 auto 7px;color:#fff;
         display:flex;align-items:center;justify-content:center;
@@ -440,8 +442,27 @@
   </div>
   <!-- ============ 写文案 ============ -->
   <div>
-    <div class="sec-head"><span class="t">写文案</span><span class="s">点一下，提示就填进需求框</span></div>
-    <div class="chips" id="chips"></div>
+    <div class="sec-head"><span class="t">写文案</span><span class="s">AI 帮你写，写完直接去生成视频</span></div>
+    <div class="entries3">
+      <button type="button" class="entry" data-view="copy-store">
+        <span class="cir" style="background:linear-gradient(135deg,#5b6cff,#8b5cf6)">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"/></svg>
+        </span>
+        <span class="nm">门店文案</span><div class="ds">探店口播稿</div>
+      </button>
+      <button type="button" class="entry" data-view="copy-dialog">
+        <span class="cir" style="background:linear-gradient(135deg,#f59e0b,#f97316)">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/></svg>
+        </span>
+        <span class="nm">对话文案</span><div class="ds">顾客店主对谈</div>
+      </button>
+      <button type="button" class="entry" data-view="copy-hook">
+        <span class="cir" style="background:linear-gradient(135deg,#06b6d4,#3b82f6)">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </span>
+        <span class="nm">选题开篇</span><div class="ds">5 条钩子任选</div>
+      </button>
+    </div>
   </div>
   <div class="foot">素材与成片只保存在本机，不上传云端<br>在线音色（Edge）需要联网；离线音色本机直接生成<br>生成一条约 1 分钟，请勿关闭生成窗口</div>  </section>
   <section class="view" id="view-archive">
@@ -480,7 +501,7 @@
   </div>
     <button type="button" class="media-note" id="curVoiceNote"></button>
     <button type="button" class="media-note" id="defaultArchBar"></button>
-    <div class="hint-box hidden" id="tkScriptNote" style="margin-bottom:10px">已用一键生同款的脚本生成，需求框可不填。<span class="again" id="tkScriptClear" style="margin-left:6px">不用同款脚本</span></div>
+    <div class="hint-box hidden" id="tkScriptNote" style="margin-bottom:10px">已带入写好的文案，需求框可不填。<span class="again" id="tkScriptClear" style="margin-left:6px">不用这条文案</span></div>
     <div id="mediaForm">
     <div class="card" id="uploadCard">
       <div class="step"><span class="n">1</span><span class="t">上传素材</span>
@@ -746,6 +767,103 @@
   <div class="card">
     <div class="step"><span class="n">≡</span><span class="t">我的拆解</span></div>
     <div id="tkHistory"></div>
+  </div>
+  </section>
+  <section class="view" id="view-copy-store">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">门店文案</span><span class="s">AI 写一段探店口播稿</span>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">说说这家店</span>
+      <span class="hint">店名地址自动从默认档案带</span></div>
+    <div class="mt"><div class="lbl">卖点 / 特色（一句话）</div>
+      <input type="text" id="csSelling" placeholder="例如：老师傅手艺好，不推销不办卡" maxlength="60"></div>
+    <div class="mt"><div class="lbl">价格 / 优惠（可选）</div>
+      <input type="text" id="csPrice" placeholder="例如：剪发 15 元" maxlength="40"></div>
+    <div class="mt"><div class="lbl">时长</div>
+      <div class="seg" id="csDurSeg">
+        <button type="button" data-v="20">20 秒</button>
+        <button type="button" data-v="30" class="on">30 秒</button>
+        <button type="button" data-v="45">45 秒</button>
+        <button type="button" data-v="60">60 秒</button>
+      </div></div>
+    <div class="err hidden" id="csErr"></div>
+    <div class="hint hidden" id="csProg" style="margin-top:8px">豆包正在写…</div>
+    <button type="button" class="btn-pri" id="csGo" style="margin-top:10px">生成文案</button>
+    <div class="hint copyNoKey hidden" style="font-size:12.5px;color:#dc2626;margin-top:6px">还没配豆包：去火山引擎方舟控制台开通模型、创建推理接入点、创建 API Key，再填进 config.json（doubao_api_key、doubao_endpoint_id），重启服务就能用。</div>
+  </div>
+  <div class="card hidden" id="csResult" style="margin-top:12px">
+    <div class="step"><span class="n">✓</span><span class="t">写好了</span>
+      <span class="hint">点"用这条文案生成视频"直接去素材库</span></div>
+    <pre id="csScript" style="white-space:pre-wrap;font-size:14px;line-height:1.7;margin:0"></pre>
+    <div id="csTitles" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn-sec" id="csCopy">复制文案</button>
+      <button type="button" class="btn-sec" id="csAgain">换一条</button>
+      <button type="button" class="btn-pri" id="csUse">用这条文案生成视频</button>
+    </div>
+  </div>
+  </section>
+  <section class="view" id="view-copy-dialog">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">对话文案</span><span class="s">顾客问一句，店主答一句</span>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">说说这段对话</span>
+      <span class="hint">店名地址自动从默认档案带；现在是单音色读，一人分饰两角</span></div>
+    <div class="mt"><div class="lbl">顾客常问什么</div>
+      <input type="text" id="cdQuestion" placeholder="例如：剪个头多少钱" maxlength="60"></div>
+    <div class="mt"><div class="lbl">店主回答要点</div>
+      <input type="text" id="cdAnswer" placeholder="例如：一分钱一分货，15 块剪到满意为止" maxlength="60"></div>
+    <div class="mt"><div class="lbl">时长</div>
+      <div class="seg" id="cdDurSeg">
+        <button type="button" data-v="20">20 秒</button>
+        <button type="button" data-v="30" class="on">30 秒</button>
+        <button type="button" data-v="45">45 秒</button>
+        <button type="button" data-v="60">60 秒</button>
+      </div></div>
+    <div class="err hidden" id="cdErr"></div>
+    <div class="hint hidden" id="cdProg" style="margin-top:8px">豆包正在写…</div>
+    <button type="button" class="btn-pri" id="cdGo" style="margin-top:10px">生成文案</button>
+    <div class="hint copyNoKey hidden" style="font-size:12.5px;color:#dc2626;margin-top:6px">还没配豆包：去火山引擎方舟控制台开通模型、创建推理接入点、创建 API Key，再填进 config.json（doubao_api_key、doubao_endpoint_id），重启服务就能用。</div>
+  </div>
+  <div class="card hidden" id="cdResult" style="margin-top:12px">
+    <div class="step"><span class="n">✓</span><span class="t">写好了</span>
+      <span class="hint">点"用这条文案生成视频"直接去素材库</span></div>
+    <pre id="cdScript" style="white-space:pre-wrap;font-size:14px;line-height:1.7;margin:0"></pre>
+    <div id="cdTitles" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn-sec" id="cdCopy">复制文案</button>
+      <button type="button" class="btn-sec" id="cdAgain">换一条</button>
+      <button type="button" class="btn-pri" id="cdUse">用这条文案生成视频</button>
+    </div>
+  </div>
+  </section>
+  <section class="view" id="view-copy-hook">
+  <div class="view-head">
+    <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">选题开篇</span><span class="s">AI 给 5 条钩子，选一条开场</span>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">说说卖什么</span>
+      <span class="hint">店名自动从默认档案带</span></div>
+    <div class="mt"><div class="lbl">卖点 / 产品（一句话）</div>
+      <input type="text" id="chSelling" placeholder="例如：新店开业，火锅底料现炒" maxlength="60"></div>
+    <div class="err hidden" id="chErr"></div>
+    <div class="hint hidden" id="chProg" style="margin-top:8px">豆包正在想钩子…</div>
+    <button type="button" class="btn-pri" id="chGo" style="margin-top:10px">生成钩子</button>
+    <div class="hint copyNoKey hidden" style="font-size:12.5px;color:#dc2626;margin-top:6px">还没配豆包：去火山引擎方舟控制台开通模型、创建推理接入点、创建 API Key，再填进 config.json（doubao_api_key、doubao_endpoint_id），重启服务就能用。</div>
+  </div>
+  <div class="card hidden" id="chResult" style="margin-top:12px">
+    <div class="step"><span class="n">✓</span><span class="t">选一条开篇</span>
+      <span class="hint">点一下选中，再去生成视频</span></div>
+    <div id="chHooks"></div>
+    <div class="row" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn-sec" id="chAgain">换一批</button>
+      <button type="button" class="btn-pri" id="chUse">用这条开篇生成视频</button>
+    </div>
   </div>
   </section>
   <section class="view" id="view-remix">
@@ -1141,14 +1259,8 @@ const TEMPLATES = [
   {ind: "建材", grad: "linear-gradient(135deg,#3f3f46,#eab308)", tag: "装修选材", desc: "品类齐全、明码标价，老板懂行", hint: "装修材料一次看齐，价格标得明明白白"},
   {ind: "汽修", grad: "linear-gradient(135deg,#14532d,#22c55e)", tag: "修车保养", desc: "先报价再动手，旧件给你看", hint: "车该保养了，师傅经验老道，先报价再动手"},
 ];
-/* 写文案分类：点一下把提示填进需求框 */
-const CHIP_PROMPTS = [
-  {nm: "门店文案", c: "#5b6cff", text: "新店开业，老师傅手艺好，不推销不办卡"},
-  {nm: "对话文案", c: "#f59e0b", text: "顾客问价格贵不贵，店主笑着说一分钱一分货"},
-  {nm: "选题开篇", c: "#06b6d4", text: "同样是剪头发，为什么他家天天排队"},
-];
 
-/* ---------- 多视图切换：状态全部保留在内存/DOM 里，切视图不丢已填内容 ---------- */
+/* ---------- 档案库：新增/编辑表单只有 4 个输入；卡片只显示行业/店名/位置 ---------- */
 let curView = "home";
 function showView(name) {
   if (!$("view-" + name)) name = "home";
@@ -1169,6 +1281,7 @@ function showView(name) {
   if (name === "collection") loadColHistory();
   if (name === "poster") { loadPoHistory(); updatePosterKeyHint(); }
   if (name === "videogen") { loadVgHistory(); updateVgKeyHint(); }
+  if (name === "copy-store" || name === "copy-dialog" || name === "copy-hook") updateCopyKeyHint();
 }
 document.querySelectorAll("[data-view]").forEach(el => {
   el.addEventListener("click", () => showView(el.dataset.view));
@@ -1200,20 +1313,6 @@ function renderTemplates() {
       });
       const t = TEMPLATES.find(x => x.ind === industry);
       if (t && !$("need").value.trim()) $("need").value = t.hint;
-      showView("media");
-    };
-  });
-}
-
-function renderChips() {
-  $("chips").innerHTML = CHIP_PROMPTS.map((c, i) =>
-    `<button type="button" class="chip" data-i="${i}">
-       <span class="cdot" style="background:${c.c}"></span>${esc(c.nm)}</button>`).join("");
-  document.querySelectorAll("#chips .chip").forEach(b => {
-    b.onclick = () => {
-      document.querySelectorAll("#chips .chip").forEach(x => x.classList.remove("on"));
-      b.classList.add("on");
-      $("need").value = CHIP_PROMPTS[+b.dataset.i].text;
       showView("media");
     };
   });
@@ -1323,7 +1422,6 @@ $("addArch").onclick = () => {
 
 async function init() {
   renderTemplates();
-  renderChips();
   checkServer();  /* 先确认连的是本应用的服务，连错了直接在顶部提示 */
   try {
     const o = await fetchJson("/api/options");
@@ -1779,6 +1877,158 @@ $("tkUse").onclick = () => {
 $("tkScriptClear").onclick = () => {
   customScript = "";
   $("tkScriptNote").classList.add("hidden");
+};
+
+/* ============ AI 写文案（三入口） ============ */
+let copyDur = {store: 30, dialog: 30};
+let copyScript = {store: "", dialog: ""};
+let selectedHook = "";
+
+function showCopyErr(id, msg) {
+  const el = $(id);
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+function hideCopyErr(id) { $(id).classList.add("hidden"); }
+
+async function postCopy(fd) {
+  const r = await fetch("/api/copy/generate", {method: "POST", body: fd})
+    .catch(() => { throw new Error("连不上本机服务，请确认黑窗口开着、再重开一次 启动.bat"); });
+  const j = await readJson(r);
+  if (!r.ok) throw new Error(j.error || "生成失败");
+  return j;
+}
+function copyBaseFields(fd) {
+  const prof = defaultProf();
+  if (!prof) return null;
+  fd.append("shop", prof.shop);
+  fd.append("industry", prof.industry);
+  fd.append("sub", prof.sub || "");
+  fd.append("address", prof.location || "");
+  return prof;
+}
+function renderCopyTitles(el, titles) {
+  el.innerHTML = (titles || []).map(t =>
+    `<div style="font-size:13px;color:var(--sub);line-height:1.6">发布标题：${esc(t)}</div>`).join("");
+}
+async function updateCopyKeyHint() {
+  try {
+    const o = await fetchJson("/api/options");
+    document.querySelectorAll(".copyNoKey").forEach(el =>
+      el.classList.toggle("hidden", o.doubao_configured !== false));
+  } catch (e) { /* key 状态拿不到不影响页面 */ }
+}
+document.querySelectorAll("#csDurSeg button").forEach(b => {
+  b.onclick = () => {
+    copyDur.store = parseInt(b.dataset.v, 10) || 30;
+    document.querySelectorAll("#csDurSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+  };
+});
+document.querySelectorAll("#cdDurSeg button").forEach(b => {
+  b.onclick = () => {
+    copyDur.dialog = parseInt(b.dataset.v, 10) || 30;
+    document.querySelectorAll("#cdDurSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+  };
+});
+$("csGo").onclick = async () => {
+  const selling = $("csSelling").value.trim();
+  hideCopyErr("csErr");
+  if (!selling) return showCopyErr("csErr", "请先填一句卖点或特色");
+  const fd = new FormData();
+  if (!copyBaseFields(fd)) return showCopyErr("csErr", "还没有默认档案，请先去档案库新增并设为默认");
+  fd.append("style", "store");
+  fd.append("selling", selling);
+  fd.append("price", $("csPrice").value.trim());
+  fd.append("duration", String(copyDur.store));
+  $("csGo").disabled = true;
+  $("csProg").classList.remove("hidden");
+  try {
+    const j = await postCopy(fd);
+    copyScript.store = j.script || "";
+    $("csScript").textContent = copyScript.store;
+    renderCopyTitles($("csTitles"), j.titles || []);
+    $("csResult").classList.remove("hidden");
+  } catch (e) { showCopyErr("csErr", e.message); }
+  $("csGo").disabled = false;
+  $("csProg").classList.add("hidden");
+};
+$("cdGo").onclick = async () => {
+  const question = $("cdQuestion").value.trim();
+  const answer = $("cdAnswer").value.trim();
+  hideCopyErr("cdErr");
+  if (!question || !answer) return showCopyErr("cdErr", "请把顾客常问的和店主的回答要点都填上");
+  const fd = new FormData();
+  if (!copyBaseFields(fd)) return showCopyErr("cdErr", "还没有默认档案，请先去档案库新增并设为默认");
+  fd.append("style", "dialog");
+  fd.append("question", question);
+  fd.append("answer", answer);
+  fd.append("duration", String(copyDur.dialog));
+  $("cdGo").disabled = true;
+  $("cdProg").classList.remove("hidden");
+  try {
+    const j = await postCopy(fd);
+    copyScript.dialog = j.script || "";
+    $("cdScript").textContent = copyScript.dialog;
+    renderCopyTitles($("cdTitles"), j.titles || []);
+    $("cdResult").classList.remove("hidden");
+  } catch (e) { showCopyErr("cdErr", e.message); }
+  $("cdGo").disabled = false;
+  $("cdProg").classList.add("hidden");
+};
+$("chGo").onclick = async () => {
+  const selling = $("chSelling").value.trim();
+  hideCopyErr("chErr");
+  if (!selling) return showCopyErr("chErr", "请先填一句卖点或产品");
+  const fd = new FormData();
+  if (!copyBaseFields(fd)) return showCopyErr("chErr", "还没有默认档案，请先去档案库新增并设为默认");
+  fd.append("style", "hook");
+  fd.append("selling", selling);
+  $("chGo").disabled = true;
+  $("chProg").classList.remove("hidden");
+  try {
+    const j = await postCopy(fd);
+    selectedHook = "";
+    $("chHooks").innerHTML = (j.hooks || []).map((h, i) =>
+      `<button type="button" class="hook" data-i="${i}" style="display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.5;margin-bottom:8px;cursor:pointer">${esc(h)}</button>`).join("");
+    document.querySelectorAll("#chHooks .hook").forEach(b => {
+      b.onclick = () => {
+        selectedHook = (j.hooks || [])[+b.dataset.i] || "";
+        document.querySelectorAll("#chHooks .hook").forEach(x => {
+          x.style.borderColor = (x === b) ? "var(--brand)" : "var(--line)";
+          x.style.borderWidth = (x === b) ? "2px" : "1px";
+        });
+      };
+    });
+    $("chResult").classList.remove("hidden");
+  } catch (e) { showCopyErr("chErr", e.message); }
+  $("chGo").disabled = false;
+  $("chProg").classList.add("hidden");
+};
+$("csCopy").onclick = () => { if (copyScript.store) copyText(copyScript.store, $("csCopy")); };
+$("cdCopy").onclick = () => { if (copyScript.dialog) copyText(copyScript.dialog, $("cdCopy")); };
+$("csAgain").onclick = () => $("csGo").click();
+$("cdAgain").onclick = () => $("cdGo").click();
+$("chAgain").onclick = () => $("chGo").click();
+function useCopyScript(which) {
+  const s = copyScript[which];
+  if (!s) return;
+  customScript = s;
+  duration = copyDur[which];
+  document.querySelectorAll("#durSeg button").forEach(x =>
+    x.classList.toggle("on", parseInt(x.dataset.v, 10) === duration));
+  $("tkScriptNote").classList.remove("hidden");
+  showView("media");
+}
+$("csUse").onclick = () => useCopyScript("store");
+$("cdUse").onclick = () => useCopyScript("dialog");
+$("chUse").onclick = () => {
+  if (!selectedHook) return showCopyErr("chErr", "请先选一条钩子");
+  customScript = "";
+  $("tkScriptNote").classList.add("hidden");
+  $("need").value = selectedHook;
+  showView("media");
 };
 
 /* ============ 动作复刻 ============ */

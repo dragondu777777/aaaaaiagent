@@ -51,6 +51,7 @@ try:
     from make_promo import cosyvoice_delete_voice
     from make_promo import load_doubao, decompose_douyin, extract_douyin_link
     from make_promo import decompose_local_video
+    from make_promo import doubao_script_and_titles, doubao_hooks
     from make_promo import load_viggle, viggle_remix_submit
     from make_promo import viggle_status, viggle_download
     from make_promo import viggle_download_url
@@ -93,6 +94,12 @@ except Exception:  # noqa
 
     def decompose_local_video(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法拆解")
+
+    def doubao_script_and_titles(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法写文案")
+
+    def doubao_hooks(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法写钩子")
 
     def extract_douyin_link(text):  # noqa
         return ""
@@ -2132,6 +2139,72 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(os.path.join(POSTER_DIR, rid),
                           ignore_errors=True)
             return self.send_json({"ok": True})
+        if path == "/api/copy/generate":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"提交解析失败：{e}"}, 400)
+            style = (fields.get("style") or "store").strip()
+            if style not in ("store", "dialog", "hook"):
+                return self.send_json({"error": "未知的文案类型"}, 400)
+            shop = (fields.get("shop") or "").strip()
+            industry = (fields.get("industry") or "").strip()
+            sub = (fields.get("sub") or "").strip()
+            if sub:
+                industry = f"{industry}/{sub}" if industry else sub
+            address = (fields.get("address") or "").strip()
+            price = (fields.get("price") or "").strip()
+            selling = (fields.get("selling") or "").strip()
+            question = (fields.get("question") or "").strip()
+            answer = (fields.get("answer") or "").strip()
+            try:
+                duration = int((fields.get("duration") or "30").strip())
+            except ValueError:
+                duration = 30
+            if duration not in (20, 30, 45, 60):
+                duration = 30
+            if not shop:
+                return self.send_json(
+                    {"error": "请先去档案库设一个默认档案"}, 400)
+            if style == "hook":
+                if not selling:
+                    return self.send_json(
+                        {"error": "请先填一句卖点或产品"}, 400)
+                need = selling
+            elif style == "dialog":
+                if not question or not answer:
+                    return self.send_json(
+                        {"error": "请把顾客常问的和店主的回答要点都填上"},
+                        400)
+                need = f"顾客常问：{question}；店主回答要点：{answer}"
+            else:
+                if not selling:
+                    return self.send_json(
+                        {"error": "请先填一句卖点或特色"}, 400)
+                need = selling
+            key, ep = load_doubao()
+            if not key or not ep:
+                return self.send_json(
+                    {"error": "还没配豆包：去火山引擎方舟控制台开通模型、"
+                              "创建推理接入点、创建 API Key，再填进电脑上 "
+                              "promo-video 文件夹里的 config.json"
+                              "（doubao_api_key、doubao_endpoint_id），"
+                              "重启服务就能用"}, 400)
+            try:
+                if style == "hook":
+                    hooks = doubao_hooks(key, ep, shop, need, industry)
+                    return self.send_json({"hooks": hooks})
+                script, titles = doubao_script_and_titles(
+                    key, ep, shop, need, industry, price, address,
+                    duration, style=style)
+                return self.send_json({"script": script, "titles": titles})
+            except Exception as e:  # noqa
+                log_traceback("copy")
+                return self.send_json({"error": f"豆包文案失败：{e}"}, 500)
         if path == "/api/videogen/generate":
             body = self.read_body()
             if body is None:

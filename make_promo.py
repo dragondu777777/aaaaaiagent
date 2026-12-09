@@ -1390,11 +1390,13 @@ def template_titles(shop, industry):
 
 
 def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
-                             address, duration=30):
+                             address, duration=30, style="store"):
     """调豆包（方舟 doubao-seed-2-1-pro）生成文案+标题，失败返回 None 走模板。
     字数按目标时长动态算（4.5 字/秒）：20s≈90 字、30s≈135 字、
     45s≈200 字、60s≈270 字；短版只保留钩子+核心卖点+行动号召，
-    长版多加 1–2 个卖点细节/场景描述。"""
+    长版多加 1–2 个卖点细节/场景描述。
+    style="dialog" 时写成对话体：顾客问一句、店主答一句，来回 2–3 轮，
+    不加说话人名字和冒号，只输出对话内容本身（单音色朗读）。"""
     try:
         d = int(duration)
     except Exception:
@@ -1415,10 +1417,17 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
         facts.append(f"价格/优惠：{price}")
     if address:
         facts.append(f"地址：{address}")
+    if style == "dialog":
+        style_note = ("写成对话体：顾客问一句，店主答一句，来回 2–3 轮，"
+                      "最后店主补一句行动号召。不要加说话人名字和冒号，"
+                      "不要出现括号和舞台说明，只输出对话内容本身。")
+    else:
+        style_note = ""
     prompt = (
         "你是一个本地探店短视频口播文案写手。根据下面商家提供的真实信息，"
         f"写一段约{target}字的口播文案（控制在 {target - 15}–{target + 15} 字之间），"
         f"结构：{structure}。"
+        + style_note +
         "硬性要求：只能使用下面给出的信息，禁止编造价格、优惠、地址、"
         "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。\n\n"
         + "\n".join(facts)
@@ -1442,6 +1451,26 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
         print(f"提示：文案字数与目标时长偏差 {dev:.0%}，"
               "成片时长会比选的档位偏长/偏短", flush=True)
     return script, titles
+
+
+def doubao_hooks(key, endpoint, shop, need, industry):
+    """调豆包写 5 条开篇钩子句，每条一句话、不超过 20 字，
+    让人一听就想往下看（反差、悬念、数字、对比都行）。"""
+    facts = [f"店名：{shop}", f"行业：{industry}",
+             f"卖点/产品：{need}"]
+    prompt = ("你是一个本地探店短视频选题写手。根据下面商家信息，"
+              "写 5 条开篇钩子句，每条一句话、不超过 20 字，"
+              "要让人一听就想往下看（反差、悬念、数字、对比都行）。"
+              "只输出 JSON：{\"hooks\": [\"...\", \"...\", \"...\", "
+              "\"...\", \"...\"]}\n\n"
+              + "\n".join(facts))
+    obj = _doubao_json(doubao_chat(
+        key, endpoint, [{"role": "user", "content": prompt}],
+        max_tokens=1000))
+    hooks = [h.strip() for h in obj.get("hooks", []) if h.strip()][:5]
+    if not hooks:
+        raise ValueError("豆包没返回钩子")
+    return hooks
 
 
 def write_script_and_titles(shop, need, industry, price, address,
