@@ -645,6 +645,42 @@ def _probe_seconds(path):
         return 0.0
 
 
+def _ffmpeg():
+    """便携包内 ffmpeg 优先，否则用系统 PATH 里的。"""
+    p = os.path.join(ROOT, "bin", "ffmpeg.exe")
+    if os.path.exists(p):
+        return p
+    return shutil.which("ffmpeg") or ""
+
+
+def _downscale_image(path, max_dim=2048):
+    """图片太大时缩到最长边 2048px、转 JPEG，返回最终路径。
+    Seedream 单张上限 30MB，2K 输出也不需要更大原图；8MB 以下
+    不动。缩完没变小或失败返回原路径。"""
+    try:
+        if os.path.getsize(path) <= 8 * 1024 * 1024:
+            return path
+        ff = _ffmpeg()
+        if not ff:
+            return path
+        out = os.path.splitext(path)[0] + ".small.jpg"
+        r = subprocess.run(
+            [ff, "-y", "-v", "error", "-i", path, "-vf",
+             f"scale='if(gt(iw,ih),min({max_dim},iw),-2)':"
+             f"'if(gt(iw,ih),-2,min({max_dim},ih))'",
+             "-q:v", "3", out],
+            capture_output=True, timeout=120)
+        if r.returncode != 0 or not os.path.exists(out):
+            return path
+        if os.path.getsize(out) >= os.path.getsize(path):
+            os.remove(out)
+            return path
+        os.remove(path)
+        return out
+    except Exception:  # noqa
+        return path
+
+
 def _preview_ok(path):
     """试听缓存是否有效：大小 > 1KB 且能探到音频时长。
     之前某次合成失败会在 preview/ 下留 0 字节/半截 mp3，路由又只认
@@ -1423,9 +1459,6 @@ class Handler(BaseHTTPRequestHandler):
                 if photo_ext not in (".jpg", ".jpeg", ".png", ".webp"):
                     return self.send_json(
                         {"error": "模特照片只支持 jpg/png/webp"}, 400)
-                if len(photo_data) > 20 * 1024 * 1024:
-                    return self.send_json({"error": "模特照片超过 20MB"},
-                                          400)
             jid = uuid.uuid4().hex[:12]
             workdir = os.path.join(TRYON_DIR, jid, "work")
             os.makedirs(workdir, exist_ok=True)
@@ -1434,6 +1467,11 @@ class Handler(BaseHTTPRequestHandler):
                                           "photo" + photo_ext)
                 with open(photo_path, "wb") as fh:
                     fh.write(photo_data)
+                photo_path = _downscale_image(photo_path)
+                if os.path.getsize(photo_path) > 30 * 1024 * 1024:
+                    return self.send_json(
+                        {"error": "模特照片超过 30MB（Seedream 单张上限），"
+                                  "换张小一点的图再试"}, 400)
             set_ty_job(jid, status="queued", progress=0,
                        message="排队中…", created=time.time())
             threading.Thread(target=run_ty_model_job,
@@ -1472,8 +1510,6 @@ class Handler(BaseHTTPRequestHandler):
             if garment_ext not in (".jpg", ".jpeg", ".png", ".webp"):
                 return self.send_json(
                     {"error": "衣服图片只支持 jpg/png/webp"}, 400)
-            if len(garment_data) > 20 * 1024 * 1024:
-                return self.send_json({"error": "衣服图片超过 20MB"}, 400)
             jid = uuid.uuid4().hex[:12]
             workdir = os.path.join(TRYON_DIR, jid, "work")
             os.makedirs(workdir, exist_ok=True)
@@ -1481,6 +1517,11 @@ class Handler(BaseHTTPRequestHandler):
                                         "garment" + garment_ext)
             with open(garment_path, "wb") as fh:
                 fh.write(garment_data)
+            garment_path = _downscale_image(garment_path)
+            if os.path.getsize(garment_path) > 30 * 1024 * 1024:
+                return self.send_json(
+                    {"error": "衣服图片超过 30MB（Seedream 单张上限），"
+                              "换张小一点的图再试"}, 400)
             set_ty_job(jid, status="queued", progress=0,
                        message="排队中…", created=time.time())
             threading.Thread(target=run_ty_tryon_job,
