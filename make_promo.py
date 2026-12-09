@@ -11,9 +11,9 @@
       --voice huayan --speed 1.0 --bgm light \
       --images ./素材 --out 成片.mp4
 
-大模型文案（可选）：把 DeepSeek API key 写进同目录 config.json
-  {"deepseek_api_key": "sk-..."} 或设环境变量 DEEPSEEK_API_KEY。
-  没配 key 时自动用行业模板，价格/地址只用商家填的真实信息，不编。
+大模型文案（可选）：用已配的豆包（方舟）key 和接入点
+  （config.json 的 doubao_api_key / doubao_endpoint_id），
+  文案失败或没配时自动用行业模板，价格/地址只用商家填的真实信息，不编。
 
 CosyVoice 配音（可选）：把阿里云百炼的 API Key 和业务空间 ID 写进
   同目录 config.json {"dashscope_api_key": "sk-...",
@@ -280,19 +280,6 @@ def duration_words(duration):
     if d not in DURATIONS:
         d = 30
     return DURATION_WORDS[d]
-
-
-def load_config():
-    cfg = {}
-    p = os.path.join(BASE, "config.json")
-    if os.path.exists(p):
-        try:
-            with open(p, encoding="utf-8") as f:
-                cfg = json.load(f)
-        except Exception:
-            cfg = {}
-    key = os.environ.get("DEEPSEEK_API_KEY") or cfg.get("deepseek_api_key") or ""
-    return key.strip()
 
 
 def load_dashscope():
@@ -1402,9 +1389,9 @@ def template_titles(shop, industry):
     return [t.format(shop=shop) for t in ind["titles"]]
 
 
-def llm_script_and_titles(key, shop, need, industry, price, address,
-                          duration=30):
-    """调 DeepSeek（OpenAI 兼容接口）生成文案+标题，失败返回 None 走模板。
+def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
+                             address, duration=30):
+    """调豆包（方舟 doubao-seed-2-1-pro）生成文案+标题，失败返回 None 走模板。
     字数按目标时长动态算（4.5 字/秒）：20s≈90 字、30s≈135 字、
     45s≈200 字、60s≈270 字；短版只保留钩子+核心卖点+行动号召，
     长版多加 1–2 个卖点细节/场景描述。"""
@@ -1438,26 +1425,14 @@ def llm_script_and_titles(key, shop, need, industry, price, address,
         + "\n\n另外给出3个发布标题，每个不超过20字。"
           "只输出 JSON：{\"script\": \"...\", \"titles\": [\"...\", \"...\", \"...\"]}"
     )
-    body = json.dumps({
-        # DeepSeek 已于 2026-07-24 停用 deepseek-chat / deepseek-reasoner，
-        # 现在请求会直接报错；当前正确模型名是 deepseek-flash（V4.1 Flash）。
-        "model": "deepseek-flash",
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.7,
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        "https://api.deepseek.com/chat/completions", data=body,
-        headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {key}"})
-    with urllib.request.urlopen(req, timeout=40) as r:
-        data = json.loads(r.read().decode("utf-8"))
-    text = data["choices"][0]["message"]["content"]
-    m = re.search(r"\{.*\}", text, re.S)
-    obj = json.loads(m.group(0))
+    text = doubao_chat(key, endpoint,
+                       [{"role": "user", "content": prompt}],
+                       max_tokens=2000)
+    obj = _doubao_json(text)
     script = obj["script"].strip()
     titles = [t.strip() for t in obj.get("titles", []) if t.strip()][:3]
     if not script:
-        raise ValueError("LLM 返回空文案")
+        raise ValueError("豆包返回空文案")
     # 字数偏差只记日志提示，不强制截断（截断会断句）。
     target = duration_words(d)
     dev = abs(len(script) - target) / target
@@ -1471,19 +1446,19 @@ def llm_script_and_titles(key, shop, need, industry, price, address,
 
 def write_script_and_titles(shop, need, industry, price, address,
                             duration=30):
-    key = load_config()
-    if key:
+    key, ep = load_doubao()
+    if key and ep:
         try:
-            script, titles = llm_script_and_titles(
-                key, shop, need, industry, price, address, duration)
-            print("文案来源：大模型（DeepSeek）", flush=True)
+            script, titles = doubao_script_and_titles(
+                key, ep, shop, need, industry, price, address, duration)
+            print("文案来源：大模型（豆包）", flush=True)
             if len(titles) < 3:
                 titles = (titles + template_titles(shop, industry))[:3]
             return script, titles
         except Exception as e:
             print(f"大模型文案失败（{e}），回退行业模板", flush=True)
     else:
-        print("文案来源：行业模板（未配 DeepSeek key）", flush=True)
+        print("文案来源：行业模板（未配豆包 key）", flush=True)
     return (template_script(shop, need, industry, price, address, duration),
             template_titles(shop, industry))
 
