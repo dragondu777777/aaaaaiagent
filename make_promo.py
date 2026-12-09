@@ -633,13 +633,24 @@ def seedream_generate(prompt, image_paths=None):
 # ---------- 火山方舟 Seedance 图生视频 ----------
 # 依据：方舟官方文档《创建视频生成任务》
 # （POST /api/v3/contents/generations/tasks，异步任务 + 轮询查询，
-# 2026-12-09 核对）。1.0 Pro Fast 是性价比款：无声、5/10 秒，720p 5 秒
-# 约 ¥0.5、1080p 5 秒约 ¥1，水印可关。2026-12-09 晚 dragon 在控制台
-# 发现 1.0-pro 开不了，只能开 pro-fast，所以默认用 fast；模型名如
-# 方舟控制台显示的不一样，在 config.json 里填 seedance_model 改，
-# 不用改代码。
-SEEDANCE_MODEL_DEFAULT = "doubao-seedance-1-0-pro-fast-251015"
+# 2026-12-09 核对）。2026-12-09 晚实测：1.0 系列已在方舟下线
+# （1.0-pro / 1.0-pro-fast 2026-11-24 下线，控制台还显示也不好使，
+# 调 1.0-pro-fast-251015 直接 404），官方指定的替代品是 2.0 Mini。
+# 2.0 Mini：只支持 480p/720p（没有 1080p），时长 4–15 秒（5/10 秒都行），
+# 720p 5 秒约 ¥2.5、480p 5 秒约 ¥1，10 秒翻倍；2.x 默认带音频，这里
+# 关掉（generate_audio=false），音乐以后本地加。模型名如方舟控制台
+# 显示的不一样，在 config.json 里填 seedance_model 改，不用改代码。
+SEEDANCE_MODEL_DEFAULT = "doubao-seedance-2-0-mini-260615"
 SEEDANCE_TIMEOUT = 60
+
+
+def seedance_resolutions(model=""):
+    """这个模型支持的清晰度：2.0-mini / 2.0-fast / 2.5-flash 只有
+    480p/720p，其他（2.0、2.5、1.x）还有 1080p。"""
+    m = model or load_seedance()[1]
+    if any(x in m for x in ("2-0-mini", "2-0-fast", "2-5-flash")):
+        return ["720p", "480p"]
+    return ["1080p", "720p", "480p"]
 
 
 def load_seedance():
@@ -693,6 +704,9 @@ def seedance_submit(image_path, prompt, duration=5, resolution="720p"):
                          "role": "first_frame"}],
             "resolution": resolution, "ratio": "9:16",
             "duration": duration, "watermark": False}
+    if "-2-0-" in model or "-2-5-" in model:
+        # 2.x 默认带音频；商品片音乐以后本地加，这里先关掉
+        body["generate_audio"] = False
     try:
         r = requests.post(DOUBAO_BASE + "/contents/generations/tasks",
                           headers={"Content-Type": "application/json",
@@ -707,9 +721,11 @@ def seedance_submit(image_path, prompt, duration=5, resolution="720p"):
     if r.status_code in (403, 404):
         raise RuntimeError("Seedance 模型还没开通或模型名对不上"
                            f"（{r.status_code}）：去火山方舟控制台的"
-                           "开通管理里确认开的是 Doubao-Seedance-1.0-pro-fast；"
-                           "如果控制台显示的模型名不一样，把它填进 "
-                           "config.json 的 seedance_model 再试。方舟原话："
+                           "开通管理里确认开的是 Doubao-Seedance-2.0-mini；"
+                           "注意 1.0 系列（pro / pro-fast）已经在方舟下线，"
+                           "控制台还显示也调不通，别开它。如果控制台显示的"
+                           "模型名不一样，把它填进 config.json 的 "
+                           "seedance_model 再试。方舟原话："
                            + _seedance_err(r))
     if r.status_code == 429:
         raise RuntimeError("Seedance 额度用完了（429）：去火山方舟控制台"

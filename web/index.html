@@ -946,16 +946,13 @@
         <button type="button" data-v="10">10 秒（费用翻倍）</button>
       </div></div>
     <div class="mt"><div class="lbl">清晰度</div>
-      <div class="seg" id="vgResSeg">
-        <button type="button" data-v="720p" class="on">720p · 约 ¥0.5/5 秒</button>
-        <button type="button" data-v="1080p">1080p · 约 ¥1/5 秒</button>
-      </div></div>
+      <div class="seg" id="vgResSeg"></div></div>
     <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
       <button type="button" class="btn-pri" id="vgGo">生成视频</button>
       <span id="vgProg" style="font-size:13px;color:var(--sub)"></span>
     </div>
     <div class="err hidden" id="vgErr"></div>
-    <div class="hint hidden" id="vgNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px">图生视频还没法用：去方舟控制台开通管理里开 Doubao-Seedance-1.0-pro-fast（和豆包同一个 key）</div>
+    <div class="hint hidden" id="vgNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px">图生视频还没法用：去方舟控制台开通管理里开 Doubao-Seedance-2.0-mini（和豆包同一个 key）</div>
     <div style="font-size:12.5px;color:var(--faint);margin-top:6px">Seedance 生成，无声（音乐本地加）；商品可能轻微变形，视频里不带文字</div>
   </div>
   <div class="card hidden" id="vgResult">
@@ -2379,11 +2376,38 @@ function showVgErr(msg) {
   el.classList.remove("hidden");
 }
 
+const VG_RES_PRICES = {"720p": "约 ¥2.5/5 秒", "480p": "约 ¥1/5 秒",
+  "1080p": "约 ¥12/5 秒"};
+
+function renderVgRes(list) {
+  const seg = $("vgResSeg");
+  const items = (list && list.length) ? list : ["720p", "480p"];
+  seg.innerHTML = "";
+  items.forEach(r => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.v = r;
+    b.textContent = r + " · " + (VG_RES_PRICES[r] || "");
+    b.classList.toggle("on", r === vgRes);
+    b.onclick = () => {
+      vgRes = r;
+      document.querySelectorAll("#vgResSeg button").forEach(x =>
+        x.classList.toggle("on", x === b));
+    };
+    seg.appendChild(b);
+  });
+  if (!seg.querySelector(".on")) {
+    const first = seg.querySelector("button");
+    if (first) { first.classList.add("on"); vgRes = first.dataset.v; }
+  }
+}
+
 async function updateVgKeyHint() {
   try {
     const j = await fetchJson("/api/options");
     $("vgNoKey").classList.toggle("hidden", !!j.seedance_configured);
-  } catch (e) { /* key 状态拿不到不影响页面 */ }
+    renderVgRes(j.videogen_resolutions);
+  } catch (e) { /* key 状态拿不到不影响页面 */ renderVgRes(null); }
 }
 
 $("vgFile").onchange = () => {
@@ -2404,13 +2428,6 @@ document.querySelectorAll("#vgDurSeg button").forEach(b => {
   b.onclick = () => {
     vgDur = parseInt(b.dataset.v, 10) || 5;
     document.querySelectorAll("#vgDurSeg button").forEach(x =>
-      x.classList.toggle("on", x === b));
-  };
-});
-document.querySelectorAll("#vgResSeg button").forEach(b => {
-  b.onclick = () => {
-    vgRes = b.dataset.v;
-    document.querySelectorAll("#vgResSeg button").forEach(x =>
       x.classList.toggle("on", x === b));
   };
 });

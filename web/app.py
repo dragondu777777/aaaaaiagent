@@ -60,6 +60,7 @@ try:
     from make_promo import load_seedance, seedance_submit
     from make_promo import seedance_status, seedance_download
     from make_promo import videogen_prompt, VIDEOGEN_MOTIONS
+    from make_promo import seedance_resolutions
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -138,6 +139,9 @@ except Exception:  # noqa
 
     def videogen_prompt(motion, duration):  # noqa
         return ""
+
+    def seedance_resolutions(model=""):  # noqa
+        return ["720p", "480p"]
 
     VIDEOGEN_MOTIONS = {}
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
@@ -1325,6 +1329,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "videogen_motions":
                                        {k: v[0] for k, v
                                         in VIDEOGEN_MOTIONS.items()},
+                                   "videogen_resolutions":
+                                       seedance_resolutions(),
                                    "bgm_styles": BGM_STYLES})
         if path == "/api/tongkuan/list":
             return self.send_json({"items": load_tongkuan_store()})
@@ -2097,8 +2103,11 @@ class Handler(BaseHTTPRequestHandler):
             if duration not in (5, 10):
                 duration = 5
             resolution = (fields.get("resolution") or "720p").strip()
-            if resolution not in ("720p", "1080p"):
-                resolution = "720p"
+            allowed_res = seedance_resolutions()
+            if resolution not in allowed_res:
+                return self.send_json(
+                    {"error": f"这个模型不支持 {resolution}，"
+                              f"最高 {allowed_res[0]}"}, 400)
             imgs = [x for x in files if x[0] == "image"]
             if not imgs:
                 return self.send_json({"error": "请先上传商品图"}, 400)
