@@ -53,6 +53,7 @@ try:
     from make_promo import decompose_local_video
     from make_promo import load_viggle, viggle_remix_submit
     from make_promo import viggle_status, viggle_download
+    from make_promo import viggle_download_url
     from make_promo import load_seedream, seedream_generate
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
@@ -98,6 +99,9 @@ except Exception:  # noqa
         raise RuntimeError("管线模块加载失败，无法查询复刻")
 
     def viggle_download(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法下载复刻")
+
+    def viggle_download_url(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法下载复刻")
 
     def load_seedream():  # noqa
@@ -257,14 +261,39 @@ def save_remix_store(items):
     _atomic_write_json(REMIX_STORE, {"items": items})
 
 
-def run_remix_job(jid, photo_path, motion_path, duration, cost_usd):
+def _composite_on_photo(photo_path, char_path, alpha_path, out_path):
+    """把透明底复刻视频合成到模特照片背景上：照片当静态背景循环，
+    人物视频用 alpha 视频做透明通道叠上去。返回 True/False。"""
+    try:
+        ff = _ffmpeg()
+        if not ff:
+            return False
+        r = subprocess.run(
+            [ff, "-y", "-v", "error", "-loop", "1", "-i", photo_path,
+             "-i", char_path, "-i", alpha_path, "-filter_complex",
+             "[0:v][1:v]scale2ref[bg][fg0];"
+             "[fg0][2:v]alphamerge[fg];"
+             "[bg][fg]overlay=0:0:shortest=1",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             "-movflags", "+faststart", out_path],
+            capture_output=True, timeout=300)
+        return (r.returncode == 0 and os.path.exists(out_path)
+                and os.path.getsize(out_path) > 0)
+    except Exception:  # noqa
+        return False
+
+
+def run_remix_job(jid, photo_path, motion_path, duration, cost_usd,
+                  background="original"):
     """动作复刻在后台线程跑：提交 Viggle → 轮询 → 下载成品 → 存记录。
     Viggle 成品只保留 24 小时，下载到本地才算完；上传的原图/原视频
-    用完即删，只留成品。"""
+    用完即删，只留成品。background=model 时用 transparent 模式提交，
+    再把人物合成到模特照片的背景上。"""
     set_rm_job(jid, status="running", progress=5,
                message="正在提交给 Viggle…")
     try:
-        render_id = viggle_remix_submit(photo_path, motion_path)
+        mode = "transparent" if background == "model" else "original"
+        render_id = viggle_remix_submit(photo_path, motion_path, mode)
     except Exception as e:
         log_traceback("remix")
         set_rm_job(jid, status="error", progress=0,
@@ -274,9 +303,12 @@ def run_remix_job(jid, photo_path, motion_path, duration, cost_usd):
                message="已提交，正在生成（云端渲染，约 1-3 分钟）…",
                render_id=render_id)
     deadline = time.time() + REMIX_TIMEOUT_SECONDS
+    video_url = ""
+    alpha_url = ""
     try:
         while True:
-            status, progress, stage, _url, err = viggle_status(render_id)
+            status, progress, stage, video_url, alpha_url, err = \
+                viggle_status(render_id)
             if status == "ready":
                 break
             if status in ("failed", "cancelled"):
@@ -299,17 +331,37 @@ def run_remix_job(jid, photo_path, motion_path, duration, cost_usd):
     rec_dir = os.path.join(REMIX_DIR, rid)
     os.makedirs(rec_dir, exist_ok=True)
     out_path = os.path.join(rec_dir, "video.mp4")
+    used_background = background
     try:
-        viggle_download(render_id, out_path)
+        if background == "model" and alpha_url:
+            set_rm_job(jid, status="running", progress=95,
+                       message="正在合成模特背景…")
+            char_path = os.path.join(rec_dir, "char.mp4")
+            alpha_path = os.path.join(rec_dir, "alpha.mp4")
+            viggle_download(render_id, char_path)
+            viggle_download_url(alpha_url, alpha_path)
+            if not _composite_on_photo(photo_path, char_path,
+                                       alpha_path, out_path):
+                raise RuntimeError("背景合成失败，请重试一次")
+            os.remove(char_path)
+            os.remove(alpha_path)
+        else:
+            if background == "model":
+                # 没拿到透明底视频，退回原背景成片，别让用户白等
+                used_background = "original"
+                set_rm_job(jid, status="running", progress=95,
+                           message="没拿到透明底视频，改用原背景…")
+            viggle_download(render_id, out_path)
     except Exception as e:
         log_traceback("remix")
+        shutil.rmtree(rec_dir, ignore_errors=True)
         set_rm_job(jid, status="error", progress=0,
                    message=f"复刻失败：{e}")
         return
     shutil.rmtree(os.path.join(REMIX_DIR, jid), ignore_errors=True)
     rec = {"id": rid, "render_id": render_id, "video": "video.mp4",
            "duration": round(duration, 1), "cost_usd": cost_usd,
-           "created": int(time.time())}
+           "background": used_background, "created": int(time.time())}
     items = load_remix_store()
     items.insert(0, rec)
     save_remix_store(items[:50])
@@ -1375,6 +1427,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": f"上传解析失败：{e}"}, 400)
             photo = next((x for x in files if x[0] == "photo"), None)
             motion = next((x for x in files if x[0] == "motion"), None)
+            background = (fields.get("background") or "original").strip()
+            if background not in ("original", "model"):
+                background = "original"
             if not photo:
                 return self.send_json(
                     {"error": "请先上传人物照片（模特穿着衣服的全身照）"},
@@ -1410,7 +1465,7 @@ class Handler(BaseHTTPRequestHandler):
                        message="排队中…", created=time.time())
             threading.Thread(target=run_remix_job,
                              args=(jid, photo_path, motion_path,
-                                   duration, cost_usd),
+                                   duration, cost_usd, background),
                              daemon=True).start()
             return self.send_json({"id": jid, "estimated_usd": cost_usd,
                                    "duration": round(duration, 1)})

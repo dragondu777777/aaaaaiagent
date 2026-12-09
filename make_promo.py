@@ -431,9 +431,12 @@ def load_viggle():
             or cfg.get("viggle_api_key") or "").strip()
 
 
-def viggle_remix_submit(photo_path, motion_path):
+def viggle_remix_submit(photo_path, motion_path,
+                        background_mode="original"):
     """提交一次动作复刻：人物照片 + 动作视频 → render_id（render_ 开头）。
-    余额不足时 Viggle 报 402，这里转成中文提示。"""
+    background_mode：original=保留动作视频的背景（默认）；transparent=
+    出透明底（再拿 alpha 视频自己合成背景）。余额不足时 Viggle 报
+    402，这里转成中文提示。"""
     import requests
     key = load_viggle()
     if not key:
@@ -442,6 +445,9 @@ def viggle_remix_submit(photo_path, motion_path):
             "config.json（viggle_api_key），重启服务就能用")
     headers = {"Authorization": f"Bearer {key}",
                "Idempotency-Key": uuid.uuid4().hex}
+    data = {}
+    if background_mode and background_mode != "original":
+        data["background_mode"] = background_mode
     try:
         with open(photo_path, "rb") as pf, \
                 open(motion_path, "rb") as mf:
@@ -450,7 +456,7 @@ def viggle_remix_submit(photo_path, motion_path):
                      "motion_video": (os.path.basename(motion_path), mf,
                                       "video/mp4")}
             r = requests.post(VIGGLE_BASE + "/v1/renders",
-                              headers=headers, files=files,
+                              headers=headers, files=files, data=data,
                               timeout=VIGGLE_TIMEOUT)
     except Exception as e:
         raise RuntimeError(f"Viggle 提交失败（网络）：{e}")
@@ -474,8 +480,9 @@ def viggle_remix_submit(photo_path, motion_path):
 
 
 def viggle_status(render_id):
-    """查一次渲染状态：返回 (status, progress, stage, video_url, error)。
-    status: queued/processing/ready/failed/cancelled。"""
+    """查一次渲染状态：返回 (status, progress, stage, video_url,
+    alpha_url, error)。status: queued/processing/ready/failed/
+    cancelled。alpha_url 只在 transparent 模式就绪时有。"""
     import requests
     key = load_viggle()
     if not key:
@@ -492,7 +499,7 @@ def viggle_status(render_id):
     d = r.json()
     return (d.get("status") or "", int(d.get("progress") or 0),
             d.get("stage") or "", d.get("video_url") or "",
-            d.get("error") or "")
+            d.get("alpha_url") or "", d.get("error") or "")
 
 
 def viggle_download(render_id, out_path):
@@ -514,6 +521,29 @@ def viggle_download(render_id, out_path):
             if chunk:
                 f.write(chunk)
     return out_path
+
+
+def viggle_download_url(url, out_path):
+    """直接从 Viggle 给的 CDN 链接（video_url / alpha_url）下载文件。
+    先不带鉴权试一次，不行再带 key 重试。"""
+    import requests
+    key = load_viggle()
+    last_err = ""
+    for headers in ({}, {"Authorization": f"Bearer {key}"}):
+        try:
+            r = requests.get(url, headers=headers, timeout=300,
+                             stream=True)
+        except Exception as e:
+            last_err = str(e)
+            continue
+        if r.status_code == 200:
+            with open(out_path, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1 << 20):
+                    if chunk:
+                        f.write(chunk)
+            return out_path
+        last_err = f"HTTP {r.status_code}"
+    raise RuntimeError(f"Viggle 文件下载失败：{last_err}")
 
 
 # ---------- AI 换装（豆包 Seedream 4.0，走火山方舟图片接口） ----------

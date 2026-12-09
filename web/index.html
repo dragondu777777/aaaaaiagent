@@ -110,6 +110,7 @@
         font-family:inherit;display:flex;align-items:center;gap:6px;box-shadow:var(--shadow)}
   .chip .cdot{width:8px;height:8px;border-radius:50%;flex:none}
   .chip.on{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
+  .rm-bg.on{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}
 
   /* ---------- 卡片与步骤 ---------- */
   .card{background:var(--card);border-radius:var(--r);padding:18px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
@@ -725,6 +726,11 @@
       <span class="hint">抖音上保存的跳舞、摆姿势视频，10-15 秒最合适</span></div>
     <div class="mt"><input type="file" id="rmMotion" accept="video/*" style="font-size:13px"></div>
     <div id="rmCost" style="font-size:13px;color:var(--sub);margin-top:6px"></div>
+    <div class="mt" style="display:flex;gap:6px;align-items:center">
+      <span style="font-size:13px;color:var(--sub)">背景：</span>
+      <button type="button" class="btn-sec rm-bg on" data-bg="original">用动作视频的背景</button>
+      <button type="button" class="btn-sec rm-bg" data-bg="model">用模特照片的背景</button>
+    </div>
     <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
       <button type="button" class="btn-pri" id="rmGo">开始复刻</button>
       <span id="rmProg" style="font-size:13px;color:var(--sub)"></span>
@@ -1607,6 +1613,13 @@ $("tkScriptClear").onclick = () => {
 };
 
 /* ============ 动作复刻 ============ */
+let rmBackground = "original";
+document.querySelectorAll(".rm-bg").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".rm-bg").forEach(x => x.classList.remove("on"));
+  b.classList.add("on");
+  rmBackground = b.dataset.bg;
+});
+
 function showRmErr(msg) {
   const el = $("rmErr");
   el.textContent = msg;
@@ -1647,7 +1660,7 @@ $("rmMotion").onchange = () => {
 function showRmResult(rec) {
   $("rmResult").classList.remove("hidden");
   $("rmVideo").src = "/api/remix/file/" + rec.id + "/video.mp4";
-  $("rmMeta").textContent = `时长 ${rec.duration || 0} 秒 · 费用约 $${rec.cost_usd || 0}`;
+  $("rmMeta").textContent = `时长 ${rec.duration || 0} 秒 · 费用约 $${rec.cost_usd || 0} · ${rec.background === "model" ? "模特背景" : "原背景"}`;
   $("rmDownload").href = "/api/remix/file/" + rec.id + "/video.mp4";
   $("rmResult").scrollIntoView({behavior: "smooth", block: "start"});
 }
@@ -1661,7 +1674,7 @@ async function loadRemixHistory() {
         <video src="/api/remix/file/${r.id}/video.mp4" preload="metadata" style="width:40px;height:70px;object-fit:cover;border-radius:6px;background:#000" muted></video>
         <div style="flex:1;min-width:0">
           <div style="font-size:13px;font-weight:600">动作复刻 · ${r.duration || 0} 秒</div>
-          <div style="font-size:12px;color:var(--faint)">费用约 $${r.cost_usd || 0} · ${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
+          <div style="font-size:12px;color:var(--faint)">费用约 $${r.cost_usd || 0} · ${r.background === "model" ? "模特背景" : "原背景"} · ${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
         </div>
         <button type="button" class="btn-sec" data-rm-open="${r.id}">打开</button>
         <button type="button" class="btn-sec" data-rm-del="${r.id}" style="color:#dc2626">删除</button>
@@ -1695,6 +1708,7 @@ $("rmGo").onclick = async () => {
     const fd = new FormData();
     fd.append("photo", photo);
     fd.append("motion", motion);
+    fd.append("background", rmBackground);
     const r = await fetch("/api/remix/generate", {method: "POST", body: fd});
     const j = await readJson(r);
     if (!r.ok) throw new Error(j.error || "提交失败");
