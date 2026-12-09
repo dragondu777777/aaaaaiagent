@@ -53,6 +53,7 @@ try:
     from make_promo import decompose_local_video
     from make_promo import load_viggle, viggle_remix_submit
     from make_promo import viggle_status, viggle_download
+    from make_promo import load_seedream, seedream_generate
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -98,6 +99,12 @@ except Exception:  # noqa
 
     def viggle_download(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法下载复刻")
+
+    def load_seedream():  # noqa
+        return ""
+
+    def seedream_generate(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法生成图片")
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
 
 
@@ -307,6 +314,116 @@ def run_remix_job(jid, photo_path, motion_path, duration, cost_usd):
     items.insert(0, rec)
     save_remix_store(items[:50])
     set_rm_job(jid, status="done", progress=100, message="复刻完成",
+               record_id=rid)
+
+
+# ---------- AI 换装：Seedream 模特生成与试穿任务 ----------
+TRYON_DIR = os.path.join(BASE, "tryon")
+TRYON_STORE = os.path.join(BASE, "tryon.json")
+ty_jobs = {}
+ty_jobs_lock = threading.Lock()
+
+MODEL_DEFAULT_PROMPT = ("一位年轻女性服装模特，全身照，正面站姿，自然微笑，"
+                        "纯色浅灰背景，专业电商摄影棚灯光，高清写实")
+
+
+def set_ty_job(jid, **kw):
+    with ty_jobs_lock:
+        ty_jobs.setdefault(jid, {}).update(kw)
+        return dict(ty_jobs[jid])
+
+
+def get_ty_job(jid):
+    with ty_jobs_lock:
+        return dict(ty_jobs[jid]) if jid in ty_jobs else None
+
+
+def load_tryon_store():
+    try:
+        with open(TRYON_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_tryon_store(items):
+    _atomic_write_json(TRYON_STORE, {"items": items})
+
+
+def run_ty_model_job(jid, photo_path, prompt):
+    """生成模特图：只传照片不写描述 = 直接用这张照片当模特，不调接口；
+    写了描述 = 按描述生成（有照片时以照片人物为准）；都没传 = 用默认
+    描述生成。成品存 web/tryon/<rid>/model.jpg。"""
+    set_ty_job(jid, status="running", progress=10, message="正在准备模特…")
+    rid = uuid.uuid4().hex[:12]
+    rec_dir = os.path.join(TRYON_DIR, rid)
+    os.makedirs(rec_dir, exist_ok=True)
+    out_path = os.path.join(rec_dir, "model.jpg")
+    try:
+        if photo_path and not prompt:
+            shutil.copyfile(photo_path, out_path)
+        else:
+            p = prompt or MODEL_DEFAULT_PROMPT
+            if photo_path:
+                p = ("参考图 1 的人物，生成一张新的模特全身照："
+                     + p + "，保持人物的脸和身材不变，竖版全身照，"
+                       "纯色浅灰背景，专业电商摄影棚灯光")
+                img_bytes = seedream_generate(p, [photo_path])
+            else:
+                img_bytes = seedream_generate(p + "，竖版全身照")
+            with open(out_path, "wb") as f:
+                f.write(img_bytes)
+    except Exception as e:
+        log_traceback("tryon")
+        shutil.rmtree(rec_dir, ignore_errors=True)
+        shutil.rmtree(os.path.join(TRYON_DIR, jid), ignore_errors=True)
+        set_ty_job(jid, status="error", progress=0,
+                   message=f"模特生成失败：{e}")
+        return
+    rec = {"id": rid, "kind": "model", "image": "model.jpg",
+           "created": int(time.time())}
+    items = load_tryon_store()
+    items.insert(0, rec)
+    save_tryon_store(items[:50])
+    shutil.rmtree(os.path.join(TRYON_DIR, jid), ignore_errors=True)
+    set_ty_job(jid, status="done", progress=100, message="模特已就绪",
+               record_id=rid)
+
+
+def run_ty_tryon_job(jid, model_path, garment_path, extra_prompt):
+    """换装：Seedream 多图融合，图 1 模特 + 图 2 衣服 → 穿上身的图。"""
+    set_ty_job(jid, status="running", progress=10, message="正在换装…")
+    rid = uuid.uuid4().hex[:12]
+    rec_dir = os.path.join(TRYON_DIR, rid)
+    os.makedirs(rec_dir, exist_ok=True)
+    try:
+        shutil.copyfile(model_path, os.path.join(rec_dir, "model.jpg"))
+        shutil.copyfile(garment_path,
+                        os.path.join(rec_dir, "garment.jpg"))
+        p = ("图 1 是模特，图 2 是一件衣服。让图 1 的模特穿上图 2 的衣服，"
+             "保持模特的脸、身材、姿势和背景完全不变，衣服按原样合身穿好，"
+             "真实自然，专业电商摄影棚质感")
+        if extra_prompt:
+            p += "。" + extra_prompt
+        img_bytes = seedream_generate(p, [model_path, garment_path])
+        with open(os.path.join(rec_dir, "result.jpg"), "wb") as f:
+            f.write(img_bytes)
+    except Exception as e:
+        log_traceback("tryon")
+        shutil.rmtree(rec_dir, ignore_errors=True)
+        shutil.rmtree(os.path.join(TRYON_DIR, jid), ignore_errors=True)
+        set_ty_job(jid, status="error", progress=0,
+                   message=f"换装失败：{e}")
+        return
+    rec = {"id": rid, "kind": "tryon", "image": "result.jpg",
+           "created": int(time.time())}
+    items = load_tryon_store()
+    items.insert(0, rec)
+    save_tryon_store(items[:50])
+    shutil.rmtree(os.path.join(TRYON_DIR, jid), ignore_errors=True)
+    set_ty_job(jid, status="done", progress=100, message="换装完成",
                record_id=rid)
 
 RUN_LOG = os.path.join(BASE, "run.log")
@@ -880,6 +997,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "cosy_configured": bool(key and ws),
                                    "doubao_configured": bool(dk and dep),
                                    "viggle_configured": bool(load_viggle()),
+                                   "seedream_configured": bool(load_seedream()),
                                    "bgm_styles": BGM_STYLES})
         if path == "/api/tongkuan/list":
             return self.send_json({"items": load_tongkuan_store()})
@@ -896,6 +1014,20 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join(REMIX_DIR, m.group(1), "video.mp4")
             if os.path.exists(p):
                 return self.send_file(p, "video/mp4")
+        if path == "/api/tryon/list":
+            return self.send_json({"items": load_tryon_store()})
+        m = re.match(r"^/api/tryon/status/([0-9a-f]+)$", path)
+        if m:
+            job = get_ty_job(m.group(1))
+            if not job:
+                return self.send_json({"error": "任务不存在"}, 404)
+            return self.send_json(job)
+        m = re.match(r"^/api/tryon/file/([0-9a-f]+)/"
+                     r"(model|garment|result)\.jpg$", path)
+        if m:
+            p = os.path.join(TRYON_DIR, m.group(1), m.group(2) + ".jpg")
+            if os.path.exists(p):
+                return self.send_file(p, "image/jpeg")
         m = re.match(r"^/api/tongkuan/status/([0-9a-f]+)$", path)
         if m:
             job = get_tk_job(m.group(1))
@@ -1262,6 +1394,115 @@ class Handler(BaseHTTPRequestHandler):
                      if str(x.get("id")) != rid]
             save_remix_store(items)
             shutil.rmtree(os.path.join(REMIX_DIR, rid),
+                          ignore_errors=True)
+            return self.send_json({"ok": True})
+        if path == "/api/tryon/model":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            prompt = (fields.get("prompt") or [""])[0].strip()
+            photo = next((x for x in files if x[0] == "photo"), None)
+            if not photo and not prompt:
+                return self.send_json(
+                    {"error": "传一张模特照片，或写一句模特描述"}, 400)
+            # 只传照片不写描述 = 直接用照片当模特，不调接口、不用 key；
+            # 其余情况都要调 Seedream，先验 key。
+            if (photo is None or prompt) and not load_seedream():
+                return self.send_json(
+                    {"error": "还没配方舟 key：去火山引擎方舟控制台开通 "
+                              "Seedream 4.0 模型，把 API Key 填进电脑上 "
+                              "promo-video 文件夹里的 config.json"
+                              "（doubao_api_key），重启服务就能用"},
+                    400)
+            photo_path = None
+            if photo:
+                _, photo_name, photo_data = photo
+                photo_ext = os.path.splitext(photo_name)[1].lower()
+                if photo_ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    return self.send_json(
+                        {"error": "模特照片只支持 jpg/png/webp"}, 400)
+                if len(photo_data) > 20 * 1024 * 1024:
+                    return self.send_json({"error": "模特照片超过 20MB"},
+                                          400)
+            jid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(TRYON_DIR, jid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            if photo:
+                photo_path = os.path.join(workdir,
+                                          "photo" + photo_ext)
+                with open(photo_path, "wb") as fh:
+                    fh.write(photo_data)
+            set_ty_job(jid, status="queued", progress=0,
+                       message="排队中…", created=time.time())
+            threading.Thread(target=run_ty_model_job,
+                             args=(jid, photo_path, prompt),
+                             daemon=True).start()
+            return self.send_json({"id": jid})
+        if path == "/api/tryon/generate":
+            if not load_seedream():
+                return self.send_json(
+                    {"error": "还没配方舟 key：去火山引擎方舟控制台开通 "
+                              "Seedream 4.0 模型，把 API Key 填进电脑上 "
+                              "promo-video 文件夹里的 config.json"
+                              "（doubao_api_key），重启服务就能用"},
+                    400)
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            model_id = (fields.get("model_id") or [""])[0].strip()
+            extra = (fields.get("prompt") or [""])[0].strip()
+            garment = next((x for x in files if x[0] == "garment"), None)
+            if not model_id:
+                return self.send_json({"error": "请先准备好模特图"}, 400)
+            if not garment:
+                return self.send_json({"error": "请先上传衣服图片"}, 400)
+            model_path = os.path.join(TRYON_DIR, model_id, "model.jpg")
+            if not os.path.exists(model_path):
+                return self.send_json({"error": "模特图找不到了，重新生成一次"},
+                                      400)
+            _, garment_name, garment_data = garment
+            garment_ext = os.path.splitext(garment_name)[1].lower()
+            if garment_ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                return self.send_json(
+                    {"error": "衣服图片只支持 jpg/png/webp"}, 400)
+            if len(garment_data) > 20 * 1024 * 1024:
+                return self.send_json({"error": "衣服图片超过 20MB"}, 400)
+            jid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(TRYON_DIR, jid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            garment_path = os.path.join(workdir,
+                                        "garment" + garment_ext)
+            with open(garment_path, "wb") as fh:
+                fh.write(garment_data)
+            set_ty_job(jid, status="queued", progress=0,
+                       message="排队中…", created=time.time())
+            threading.Thread(target=run_ty_tryon_job,
+                             args=(jid, model_path, garment_path, extra),
+                             daemon=True).start()
+            return self.send_json({"id": jid})
+        if path == "/api/tryon/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            rid = str(data.get("id") or "")
+            items = [x for x in load_tryon_store()
+                     if str(x.get("id")) != rid]
+            save_tryon_store(items)
+            shutil.rmtree(os.path.join(TRYON_DIR, rid),
                           ignore_errors=True)
             return self.send_json({"ok": True})
         if path != "/api/generate":

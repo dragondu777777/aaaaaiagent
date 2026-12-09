@@ -516,6 +516,80 @@ def viggle_download(render_id, out_path):
     return out_path
 
 
+# ---------- AI 换装（豆包 Seedream 4.0，走火山方舟图片接口） ----------
+# 依据：火山方舟官方图片生成 API（2026-12-09 核对）——POST
+# /api/v3/images/generations，model 直接填模型名
+# doubao-seedream-4-0-250828（不用建推理接入点），image 字段传参考图
+# （URL 或 base64 data URL，最多 14 张），一次调用同步返回。文生图、
+# 参考图生图、多图融合（模特图 + 衣服图 → 换装图）都走这一个接口。
+# 认证用方舟 API Key，和豆包对话同一个 key（config.json 里
+# doubao_api_key）。response_format 用 b64_json 直接拿图，不依赖 24
+# 小时有效的外链；watermark=false 不加“AI 生成”水印。海外版标价约
+# $0.03/张，国内以方舟控制台为准。失败不收费（按方舟计费规则）。
+SEEDREAM_MODEL = "doubao-seedream-4-0-250828"
+SEEDREAM_TIMEOUT = 180
+
+
+def load_seedream():
+    """Seedream 配置：复用方舟 API Key（和豆包对话同一个 key）。
+    没配返回 ""。"""
+    key, _ep = load_doubao()
+    return key
+
+
+def _img_data_url(path):
+    """本地图片 → base64 data URL（格式名小写，方舟要求）。"""
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    if ext == "jpg":
+        ext = "jpeg"
+    if ext not in ("jpeg", "png", "webp", "bmp", "gif"):
+        ext = "jpeg"
+    with open(path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("ascii")
+    return f"data:image/{ext};base64,{b64}"
+
+
+def seedream_generate(prompt, image_paths=None):
+    """调 Seedream 4.0 生成一张图，返回图片 bytes。
+    image_paths 为空 = 纯文生图；传图 = 参考图生图/多图融合。
+    换装时传 [模特图, 衣服图]，prompt 里写明图 1 是模特、图 2 是衣服。"""
+    import requests
+    key = load_seedream()
+    if not key:
+        raise RuntimeError("还没配方舟 key：去火山引擎方舟控制台开通 "
+                           "Seedream 4.0 模型，把 API Key 填进电脑上 "
+                           "promo-video 文件夹里的 config.json"
+                           "（doubao_api_key），重启服务就能用")
+    body = {"model": SEEDREAM_MODEL, "prompt": prompt,
+            "size": "2K", "response_format": "b64_json",
+            "watermark": False}
+    if image_paths:
+        body["image"] = [_img_data_url(p) for p in image_paths]
+    try:
+        r = requests.post(DOUBAO_BASE + "/images/generations",
+                          headers={"Content-Type": "application/json",
+                                   "Authorization": f"Bearer {key}"},
+                          json=body, timeout=SEEDREAM_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"Seedream 调用失败（网络）：{e}")
+    if r.status_code == 401:
+        raise RuntimeError("方舟 key 不对（401）：检查 config.json 里的 "
+                           "doubao_api_key 是否复制完整")
+    if r.status_code in (403, 404):
+        raise RuntimeError("Seedream 模型还没开通：去火山方舟控制台的"
+                           "开通管理里找到 doubao-seedream-4-0-250828"
+                           "点开通，再试一次")
+    if r.status_code != 200:
+        raise RuntimeError(f"Seedream 调用失败（{r.status_code}）："
+                           + r.text[:300])
+    try:
+        data = r.json()
+        b64 = data["data"][0]["b64_json"]
+        return base64.b64decode(b64)
+    except Exception as e:
+        raise RuntimeError(f"Seedream 返回解析失败：{e}")
+
+
 def asr_transcribe(wav_path):
     """DashScope Paraformer 实时语音识别：直接传本地 wav 文件识别。
     依据：官方 Python SDK 文档——recognize_file 针对本地文件识别，

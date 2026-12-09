@@ -480,6 +480,16 @@
     <button type="button" class="media-note" id="curVoiceNote"></button>
     <button type="button" class="media-note" id="defaultArchBar"></button>
     <div class="hint-box hidden" id="tkScriptNote" style="margin-bottom:10px">已用一键生同款的脚本生成，需求框可不填。<span class="again" id="tkScriptClear" style="margin-left:6px">不用同款脚本</span></div>
+    <button type="button" class="card" data-view="tryon" style="width:100%;text-align:left;display:flex;gap:10px;align-items:center;margin-bottom:12px;cursor:pointer">
+      <span class="fic" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23Z"/></svg>
+      </span>
+      <span style="flex:1;min-width:0">
+        <span style="font-size:15px;font-weight:700;color:var(--ink)">AI 换装</span>
+        <span style="display:block;font-size:12.5px;color:var(--faint);margin-top:2px">生成 AI 模特，上传衣服一键试穿，还能送去动作复刻</span>
+      </span>
+      <span class="arr"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+    </button>
     <div id="mediaForm">
     <div class="card" id="uploadCard">
       <div class="step"><span class="n">1</span><span class="t">上传素材</span>
@@ -733,6 +743,54 @@
     <div id="rmHistory"></div>
   </div>
   </section>
+  <section class="view" id="view-tryon">
+  <div class="view-head">
+    <button type="button" class="back" data-view="media" aria-label="返回素材库"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">AI 换装</span><span class="s">模特穿上你家的衣服</span>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">准备模特</span>
+      <span class="hint">传一张模特照片直接用，或写句描述让 AI 生成</span></div>
+    <div class="mt"><input type="file" id="tyPhoto" accept="image/*" style="font-size:13px"></div>
+    <div class="mt hidden" id="tyPhotoPrevWrap"><img id="tyPhotoPrev" style="width:90px;border-radius:8px;margin-top:6px" alt=""></div>
+    <div class="mt"><textarea id="tyModelPrompt" rows="2" placeholder="模特描述（可选）：例如 年轻女性，短发，休闲气质，全身站姿"></textarea></div>
+    <div class="row" style="margin-top:8px;display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn-pri" id="tyModelGo">生成模特</button>
+      <span id="tyModelProg" style="font-size:13px;color:var(--sub)"></span>
+    </div>
+    <div class="err hidden" id="tyModelErr"></div>
+    <div class="hint-box hidden" id="tyNoKey" style="margin-top:10px">还没配方舟 key：去火山引擎方舟控制台开通 Seedream 4.0 模型，把 API Key 填进电脑上 promo-video 文件夹里的 config.json（doubao_api_key），重启服务就能用。只传模特照片不写描述时不用 key，直接就能用。</div>
+    <div class="mt hidden" id="tyModelWrap">
+      <div style="font-size:13px;color:var(--sub)">当前模特：</div>
+      <img id="tyModelImg" style="width:120px;border-radius:10px;margin-top:6px" alt="">
+    </div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">2</span><span class="t">上传衣服</span>
+      <span class="hint">平铺或白底单品图效果最好</span></div>
+    <div class="mt"><input type="file" id="tyGarment" accept="image/*" style="font-size:13px"></div>
+    <div class="mt hidden" id="tyGarmentPrevWrap"><img id="tyGarmentPrev" style="width:90px;border-radius:8px;margin-top:6px" alt=""></div>
+    <div class="mt"><textarea id="tyExtraPrompt" rows="2" placeholder="补充要求（可选）：例如 再搭一条牛仔裤和白鞋"></textarea></div>
+    <div class="row" style="margin-top:8px;display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn-pri" id="tyGo">生成换装图</button>
+      <span id="tyProg" style="font-size:13px;color:var(--sub)"></span>
+    </div>
+    <div class="err hidden" id="tyErr"></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:6px">换装图约 ¥0.2–0.3 一张，按方舟实际扣费为准</div>
+  </div>
+  <div class="card hidden" id="tyResult">
+    <div class="step"><span class="n">✓</span><span class="t">换装完成</span></div>
+    <img id="tyResultImg" style="width:100%;border-radius:10px;margin-top:8px" alt="">
+    <div class="row" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn-pri" id="tyDownload" href="#" download="换装图.jpg" style="text-decoration:none;display:inline-block;padding:9px 16px">下载图片</a>
+      <button type="button" class="btn-sec" id="tyToRemix">用这张图去动作复刻</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">≡</span><span class="t">我的换装</span></div>
+    <div id="tyHistory"></div>
+  </div>
+  </section>
   <section class="view" id="view-learn">
   <div class="view-head">
     <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
@@ -935,6 +993,7 @@ function showView(name) {
   if (name === "media") updateDefaultBar();
   if (name === "tongkuan") loadTkHistory();
   if (name === "remix") { loadRemixHistory(); updateRemixKeyHint(); }
+  if (name === "tryon") { loadTryonHistory(); updateTryonKeyHint(); }
 }
 document.querySelectorAll("[data-view]").forEach(el => {
   el.addEventListener("click", () => showView(el.dataset.view));
@@ -1662,6 +1721,175 @@ $("rmGo").onclick = async () => {
       }
     } catch (e) { clearInterval(timer); $("rmGo").disabled = false; $("rmProg").textContent = ""; showRmErr("连不上本机服务"); }
   }, 3000);
+};
+
+/* ============ AI 换装 ============ */
+let tyModelId = "";
+let tyResultId = "";
+
+async function updateTryonKeyHint() {
+  try {
+    const j = await fetchJson("/api/options");
+    $("tyNoKey").classList.toggle("hidden", !!j.seedream_configured);
+  } catch (e) { /* 读不到配置不影响上传 */ }
+}
+
+function showTyModelErr(msg) {
+  const el = $("tyModelErr");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function showTyErr(msg) {
+  const el = $("tyErr");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+$("tyPhoto").onchange = () => {
+  const f = $("tyPhoto").files[0];
+  if (!f) return;
+  $("tyPhotoPrev").src = URL.createObjectURL(f);
+  $("tyPhotoPrevWrap").classList.remove("hidden");
+};
+
+$("tyGarment").onchange = () => {
+  const f = $("tyGarment").files[0];
+  if (!f) return;
+  $("tyGarmentPrev").src = URL.createObjectURL(f);
+  $("tyGarmentPrevWrap").classList.remove("hidden");
+};
+
+function showTyResult(rec) {
+  tyResultId = rec.id;
+  $("tyResult").classList.remove("hidden");
+  $("tyResultImg").src = "/api/tryon/file/" + rec.id + "/result.jpg";
+  $("tyDownload").href = "/api/tryon/file/" + rec.id + "/result.jpg";
+  $("tyResult").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+function setTyModel(rec) {
+  tyModelId = rec.id;
+  $("tyModelWrap").classList.remove("hidden");
+  $("tyModelImg").src = "/api/tryon/file/" + rec.id + "/model.jpg";
+}
+
+async function loadTryonHistory() {
+  try {
+    const j = await fetchJson("/api/tryon/list");
+    const items = j.items || [];
+    const models = items.filter(r => r.kind === "model");
+    const tryons = items.filter(r => r.kind === "tryon");
+    if (!tyModelId && models.length) setTyModel(models[0]);
+    $("tyHistory").innerHTML = tryons.length ? tryons.map(r => `
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+        <img src="/api/tryon/file/${r.id}/result.jpg" style="width:40px;height:70px;object-fit:cover;border-radius:6px" alt="">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:600">换装图</div>
+          <div style="font-size:12px;color:var(--faint)">${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
+        </div>
+        <button type="button" class="btn-sec" data-ty-open="${r.id}">打开</button>
+        <button type="button" class="btn-sec" data-ty-remix="${r.id}">去复刻</button>
+        <button type="button" class="btn-sec" data-ty-del="${r.id}" style="color:#dc2626">删除</button>
+      </div>`).join("") : `<div style="font-size:13px;color:var(--faint);margin-top:8px">还没有换装记录</div>`;
+    document.querySelectorAll("[data-ty-open]").forEach(b => {
+      b.onclick = () => {
+        const r = tryons.find(x => x.id === b.dataset.tyOpen);
+        if (r) showTyResult(r);
+      };
+    });
+    document.querySelectorAll("[data-ty-remix]").forEach(b => {
+      b.onclick = () => sendToRemix(b.dataset.tyRemix);
+    });
+    document.querySelectorAll("[data-ty-del]").forEach(b => {
+      b.onclick = async () => {
+        if (!confirm("删除这条换装记录？")) return;
+        await fetch("/api/tryon/delete", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: b.dataset.tyDel})});
+        loadTryonHistory();
+      };
+    });
+  } catch (e) { /* 换装列表失败不影响主流程 */ }
+}
+
+async function sendToRemix(tryonId) {
+  try {
+    const blob = await (await fetch("/api/tryon/file/" + tryonId + "/result.jpg")).blob();
+    const file = new File([blob], "换装图.jpg", {type: "image/jpeg"});
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    $("rmPhoto").files = dt.files;
+    $("rmPhotoPrev").src = URL.createObjectURL(blob);
+    $("rmPhotoPrevWrap").classList.remove("hidden");
+    showView("remix");
+  } catch (e) { showTyErr("拿不到这张换装图，请重试"); }
+}
+
+function pollTy(tid, btn, progEl, done) {
+  const timer = setInterval(async () => {
+    try {
+      const j = await fetchJson("/api/tryon/status/" + tid);
+      progEl.textContent = j.message || "生成中…";
+      if (j.status === "done") {
+        clearInterval(timer);
+        btn.disabled = false;
+        progEl.textContent = "";
+        const list = await fetchJson("/api/tryon/list");
+        const rec = (list.items || []).find(x => x.id === j.record_id);
+        if (rec) done(rec);
+        loadTryonHistory();
+      } else if (j.status === "error") {
+        clearInterval(timer);
+        btn.disabled = false;
+        progEl.textContent = "";
+        (btn === $("tyModelGo") ? showTyModelErr : showTyErr)(j.message || "生成失败");
+      }
+    } catch (e) { clearInterval(timer); btn.disabled = false; progEl.textContent = ""; showTyErr("连不上本机服务"); }
+  }, 3000);
+}
+
+$("tyModelGo").onclick = async () => {
+  const photo = $("tyPhoto").files[0];
+  const prompt = $("tyModelPrompt").value.trim();
+  $("tyModelErr").classList.add("hidden");
+  if (!photo && !prompt) return showTyModelErr("传一张模特照片，或写一句模特描述");
+  $("tyModelGo").disabled = true;
+  $("tyModelProg").textContent = "正在准备…";
+  let tid;
+  try {
+    const fd = new FormData();
+    if (photo) fd.append("photo", photo);
+    fd.append("prompt", prompt);
+    const r = await fetch("/api/tryon/model", {method: "POST", body: fd});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "提交失败");
+    tid = j.id;
+  } catch (e) { $("tyModelGo").disabled = false; $("tyModelProg").textContent = ""; return showTyModelErr(e.message); }
+  pollTy(tid, $("tyModelGo"), $("tyModelProg"), rec => setTyModel(rec));
+};
+
+$("tyGo").onclick = async () => {
+  const garment = $("tyGarment").files[0];
+  $("tyErr").classList.add("hidden");
+  if (!tyModelId) return showTyErr("请先在上面准备好模特图");
+  if (!garment) return showTyErr("请先上传衣服图片");
+  $("tyGo").disabled = true;
+  $("tyProg").textContent = "正在换装…";
+  let tid;
+  try {
+    const fd = new FormData();
+    fd.append("model_id", tyModelId);
+    fd.append("garment", garment);
+    fd.append("prompt", $("tyExtraPrompt").value.trim());
+    const r = await fetch("/api/tryon/generate", {method: "POST", body: fd});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "提交失败");
+    tid = j.id;
+  } catch (e) { $("tyGo").disabled = false; $("tyProg").textContent = ""; return showTyErr(e.message); }
+  pollTy(tid, $("tyGo"), $("tyProg"), rec => showTyResult(rec));
+};
+
+$("tyToRemix").onclick = () => {
+  if (tyResultId) sendToRemix(tyResultId);
 };
 
 $("go").onclick = async () => {
