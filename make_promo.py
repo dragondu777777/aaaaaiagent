@@ -633,10 +633,12 @@ def seedream_generate(prompt, image_paths=None):
 # ---------- 火山方舟 Seedance 图生视频 ----------
 # 依据：方舟官方文档《创建视频生成任务》
 # （POST /api/v3/contents/generations/tasks，异步任务 + 轮询查询，
-# 2026-12-09 核对）。1.0 Pro 是性价比款：无声、5/10 秒，720p 5 秒约 ¥2、
-# 1080p 5 秒约 ¥3.7；水印可关。模型名如方舟控制台显示的不一样，
-# 在 config.json 里填 seedance_model 改，不用改代码。
-SEEDANCE_MODEL_DEFAULT = "doubao-seedance-1-0-pro-250528"
+# 2026-12-09 核对）。1.0 Pro Fast 是性价比款：无声、5/10 秒，720p 5 秒
+# 约 ¥0.5、1080p 5 秒约 ¥1，水印可关。2026-12-09 晚 dragon 在控制台
+# 发现 1.0-pro 开不了，只能开 pro-fast，所以默认用 fast；模型名如
+# 方舟控制台显示的不一样，在 config.json 里填 seedance_model 改，
+# 不用改代码。
+SEEDANCE_MODEL_DEFAULT = "doubao-seedance-1-0-pro-fast-251015"
 SEEDANCE_TIMEOUT = 60
 
 
@@ -705,7 +707,7 @@ def seedance_submit(image_path, prompt, duration=5, resolution="720p"):
     if r.status_code in (403, 404):
         raise RuntimeError("Seedance 模型还没开通或模型名对不上"
                            f"（{r.status_code}）：去火山方舟控制台的"
-                           "开通管理里确认开的是 Doubao-Seedance-1.0-pro；"
+                           "开通管理里确认开的是 Doubao-Seedance-1.0-pro-fast；"
                            "如果控制台显示的模型名不一样，把它填进 "
                            "config.json 的 seedance_model 再试。方舟原话："
                            + _seedance_err(r))
