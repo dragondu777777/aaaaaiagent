@@ -56,6 +56,7 @@ try:
     from make_promo import viggle_download_url
     from make_promo import load_seedream, seedream_generate
     from make_promo import make_collection, make_poster
+    from make_promo import ai_poster_generate
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -116,6 +117,9 @@ except Exception:  # noqa
 
     def make_poster(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法做海报")
+
+    def ai_poster_generate(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做 AI 海报")
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
 
 
@@ -1882,6 +1886,12 @@ class Handler(BaseHTTPRequestHandler):
             ratio = (fields.get("ratio") or "3:4").strip()
             if ratio not in ("3:4", "1:1"):
                 ratio = "3:4"
+            # 设计版：local=本地合成（免费、字永远不错）；ai=Seedream
+            # 整张设计（含文字排版，约 ¥0.2–0.3 一张，文字偶尔会错，
+            # 错了点“换一张”重出）。
+            mode = (fields.get("mode") or "local").strip()
+            if mode not in ("local", "ai"):
+                mode = "local"
             if not title:
                 return self.send_json({"error": "请填海报标题"}, 400)
             imgs = [x for x in files if x[0] == "image"]
@@ -1906,20 +1916,28 @@ class Handler(BaseHTTPRequestHandler):
                 paths.append(_downscale_image(p))
             out_path = os.path.join(rec_dir, "poster.jpg")
             try:
-                make_poster(paths, title, subtitle, price, shop, address,
-                            layout, ratio, industry, workdir, out_path)
-            except Exception as e:
+                if mode == "ai":
+                    ai_poster_generate(paths, title, subtitle, price,
+                                       shop, address, layout, ratio,
+                                       industry, workdir, out_path)
+                else:
+                    make_poster(paths, title, subtitle, price, shop,
+                                address, layout, ratio, industry, workdir,
+                                out_path)
+            except BaseException as e:
+                # run() 失败会 sys.exit：请求线程里只会断掉本次请求，
+                # 不能让它把异常吞成断连，要回一个能看懂的错。
                 log_traceback("poster")
                 shutil.rmtree(rec_dir, ignore_errors=True)
                 return self.send_json({"error": f"海报失败：{e}"}, 400)
             shutil.rmtree(workdir, ignore_errors=True)
             rec = {"id": rid, "image": "poster.jpg", "title": title,
-                   "layout": layout, "ratio": ratio,
+                   "layout": layout, "ratio": ratio, "mode": mode,
                    "created": int(time.time())}
             saved = load_poster_store()
             saved.insert(0, rec)
             save_poster_store(saved[:50])
-            return self.send_json({"id": rid, "image":
+            return self.send_json({"id": rid, "mode": mode, "image":
                                    f"/api/poster/file/{rid}/poster.jpg"})
         if path == "/api/poster/delete":
             body = self.read_body()

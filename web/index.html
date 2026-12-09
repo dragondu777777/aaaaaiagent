@@ -880,6 +880,13 @@
         <button type="button" data-v="3:4" class="on">3:4 · 抖音图文</button>
         <button type="button" data-v="1:1">1:1 · 朋友圈</button>
       </div></div>
+    <div class="mt"><div class="lbl">设计版</div>
+      <div class="seg" id="poModeSeg">
+        <button type="button" data-v="local" class="on">本地版 · 免费</button>
+        <button type="button" data-v="ai">AI 设计版 · 约 ¥0.2–0.3</button>
+      </div>
+      <div class="hint hidden" id="poAiHint" style="font-size:12.5px;color:var(--faint);margin-top:6px">AI 整张设计，十几秒一张；文字偶尔会错，错了点“换一张”重出</div>
+      <div class="hint hidden" id="poNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px">AI 设计版还没法用：方舟 key 没配好（换装能用就能用）</div></div>
     <div class="mt"><div class="lbl">标题（必填）</div>
       <input type="text" id="poTitle" placeholder="例如：冬季上新 / 招牌红烧肉 38 元" maxlength="40"></div>
     <div class="mt"><div class="lbl">卖点（可选）</div>
@@ -896,7 +903,10 @@
   <div class="card hidden" id="poResult">
     <div class="step"><span class="n">✓</span><span class="t">海报完成</span></div>
     <img id="poImg" style="width:100%;border-radius:10px;margin-top:8px" alt="">
-    <div class="row" style="margin-top:8px"><a class="btn-pri" id="poDownload" href="#" download="海报.jpg" style="text-decoration:none;display:inline-block;padding:9px 16px">下载海报</a></div>
+    <div class="row" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn-pri" id="poDownload" href="#" download="海报.jpg" style="text-decoration:none;display:inline-block;padding:9px 16px">下载海报</a>
+      <button type="button" class="btn-sec hidden" id="poRetry">换一张（AI 重出）</button>
+    </div>
   </div>
   <div class="card">
     <div class="step"><span class="n">≡</span><span class="t">我的海报</span></div>
@@ -1107,7 +1117,7 @@ function showView(name) {
   if (name === "remix") { loadRemixHistory(); updateRemixKeyHint(); }
   if (name === "tryon") { loadTryonHistory(); updateTryonKeyHint(); }
   if (name === "collection") loadColHistory();
-  if (name === "poster") loadPoHistory();
+  if (name === "poster") { loadPoHistory(); updatePosterKeyHint(); }
 }
 document.querySelectorAll("[data-view]").forEach(el => {
   el.addEventListener("click", () => showView(el.dataset.view));
@@ -2166,11 +2176,20 @@ $("colGo").onclick = async () => {
 let poFiles = [];
 let poLayout = "single";
 let poRatio = "3:4";
+let poMode = "local";
+let poLastMode = "local";
 
 function showPoErr(msg) {
   const el = $("poErr");
   el.textContent = msg;
   el.classList.remove("hidden");
+}
+
+async function updatePosterKeyHint() {
+  try {
+    const j = await fetchJson("/api/options");
+    $("poNoKey").classList.toggle("hidden", !!j.seedream_configured);
+  } catch (e) { /* key 状态拿不到不影响本地版 */ }
 }
 
 function renderPoList() {
@@ -2208,11 +2227,21 @@ document.querySelectorAll("#poRatioSeg button").forEach(b => {
       x.classList.toggle("on", x === b));
   };
 });
+document.querySelectorAll("#poModeSeg button").forEach(b => {
+  b.onclick = () => {
+    poMode = b.dataset.v;
+    document.querySelectorAll("#poModeSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+    $("poAiHint").classList.toggle("hidden", poMode !== "ai");
+  };
+});
 
 function showPoResult(rec) {
   $("poResult").classList.remove("hidden");
   $("poImg").src = "/api/poster/file/" + rec.id + "/poster.jpg";
   $("poDownload").href = "/api/poster/file/" + rec.id + "/poster.jpg";
+  poLastMode = rec.mode || "local";
+  $("poRetry").classList.toggle("hidden", poLastMode !== "ai");
   $("poResult").scrollIntoView({behavior: "smooth", block: "start"});
 }
 
@@ -2224,7 +2253,7 @@ async function loadPoHistory() {
       <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
         <img src="/api/poster/file/${r.id}/poster.jpg" style="width:40px;height:53px;object-fit:cover;border-radius:6px" alt="">
         <div style="flex:1;min-width:0">
-          <div style="font-size:13px;font-weight:600">${esc(r.title || "海报")}</div>
+          <div style="font-size:13px;font-weight:600">${esc(r.title || "海报")}${r.mode === "ai" ? ' <span style="font-size:11px;color:#7c3aed;background:#ede9fe;border-radius:4px;padding:1px 5px">AI</span>' : ""}</div>
           <div style="font-size:12px;color:var(--faint)">${r.ratio || ""} · ${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
         </div>
         <button type="button" class="btn-sec" data-po-open="${r.id}">打开</button>
@@ -2246,13 +2275,14 @@ async function loadPoHistory() {
   } catch (e) { /* 海报列表失败不影响主流程 */ }
 }
 
-$("poGo").onclick = async () => {
+async function submitPoster() {
   $("poErr").classList.add("hidden");
   const title = $("poTitle").value.trim();
   if (!poFiles.length) return showPoErr("请先上传图片");
   if (!title) return showPoErr("请填海报标题");
   $("poGo").disabled = true;
-  $("poProg").textContent = "正在生成海报…";
+  $("poRetry").disabled = true;
+  $("poProg").textContent = poMode === "ai" ? "AI 正在设计海报，十几秒…" : "正在生成海报…";
   try {
     const fd = new FormData();
     for (const f of poFiles) fd.append("image", f);
@@ -2261,17 +2291,22 @@ $("poGo").onclick = async () => {
     fd.append("price", $("poPrice").value.trim());
     fd.append("layout", poLayout);
     fd.append("ratio", poRatio);
+    fd.append("mode", poMode);
     const prof = defaultProf();
     if (prof) { fd.append("shop", prof.shop || ""); fd.append("address", prof.location || ""); fd.append("industry", prof.industry || ""); }
     const r = await fetch("/api/poster/generate", {method: "POST", body: fd});
     const j = await readJson(r);
     if (!r.ok) throw new Error(j.error || "生成失败");
     $("poGo").disabled = false;
+    $("poRetry").disabled = false;
     $("poProg").textContent = "";
-    showPoResult({id: j.id});
+    showPoResult({id: j.id, mode: j.mode || poMode});
     loadPoHistory();
-  } catch (e) { $("poGo").disabled = false; $("poProg").textContent = ""; showPoErr(e.message); }
-};
+  } catch (e) { $("poGo").disabled = false; $("poRetry").disabled = false; $("poProg").textContent = ""; showPoErr(e.message); }
+}
+
+$("poGo").onclick = submitPoster;
+$("poRetry").onclick = () => { poMode = "ai"; submitPoster(); };
 
 $("go").onclick = async () => {
   $("err").classList.add("hidden");

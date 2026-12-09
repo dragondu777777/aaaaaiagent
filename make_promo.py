@@ -2623,6 +2623,71 @@ def make_poster(images, title, subtitle, price, shop, address,
     return out
 
 
+def _probe_image_size(path):
+    """ffprobe 读图片宽高。"""
+    r = subprocess.run([FFPROBE, "-v", "quiet", "-show_entries",
+                        "stream=width,height", "-of", "csv=p=0",
+                        rel(path)], capture_output=True, text=True,
+                       cwd=BASE)
+    w, h = r.stdout.strip().split(",")
+    return int(w), int(h)
+
+
+def ai_poster_generate(images, title, subtitle, price, shop, address,
+                       layout, ratio, industry, workdir, out):
+    """AI 设计版海报：Seedream 按参考图整张设计（含文字排版）。
+    文字可能出错，错了就点“换一张”重出；本地版永远保底。
+    返回图统一裁成目标比例和尺寸（3:4 → 1080x1440，1:1 → 1080x1080）。"""
+    title = (title or "").strip()
+    if not title:
+        raise RuntimeError("请填海报标题")
+    images = [p for p in images if p and os.path.exists(p)][:4]
+    if not images:
+        raise RuntimeError("海报至少要 1 张图")
+    ratio_cn = "3:4 竖版" if ratio == "3:4" else "1:1 方形"
+    layout_cn = ("以第一张图为主体，大图展示商品"
+                 if layout == "single" or len(images) == 1
+                 else "把几张参考图拼贴展示，每张商品都清晰可见")
+    must = [f"标题：{title}"]
+    if (subtitle or "").strip():
+        must.append(f"卖点：{subtitle.strip()}")
+    if (price or "").strip():
+        must.append(f"价格：{price.strip()}")
+    shop_line = (shop or "").strip()
+    if address and (address or "").strip():
+        shop_line = (shop_line + " " + address.strip()).strip()
+    if shop_line:
+        must.append(f"店名：{shop_line}")
+    prompt = (
+        f"为一家{industry}店设计一张专业宣传海报，比例 {ratio_cn}。"
+        f"{layout_cn}。参考图里的商品必须保持原样，不要改动商品本身"
+        "的外观、颜色和形状，不要凭空加别的商品。海报上必须准确出现"
+        "以下文字，一字不差，字迹清晰工整：\n"
+        + "\n".join(must)
+        + "\n要求：专业电商海报设计，构图干净，文字排版清晰醒目，"
+          "配色和商品风格协调，留白得当，整体有高级感。")
+    raw = os.path.join(workdir, "ai_raw.png")
+    with open(raw, "wb") as f:
+        f.write(seedream_generate(prompt, images))
+    W, H = POSTER_SIZES.get(ratio, POSTER_SIZES["3:4"])
+    try:
+        iw, ih = _probe_image_size(raw)
+    except Exception:
+        iw, ih = W, H
+    # 裁成目标比例再缩放到目标尺寸（居中裁，不拉伸）。
+    target = W / H
+    src = iw / ih
+    if src > target:   # 太宽：裁左右
+        cw, ch = int(ih * target), ih
+    else:              # 太高：裁上下
+        cw, ch = iw, int(iw / target)
+    x, y = (iw - cw) // 2, (ih - ch) // 2
+    run([FFMPEG, "-y", "-i", rel(raw), "-vf",
+         f"crop={cw}:{ch}:{x}:{y},scale={W}:{H}",
+         "-q:v", "2", rel(out)])
+    return out
+
+
 def preview_voice(voice, out):
     """生成一段音色试听 mp3（Edge 在线音色 / Piper 离线音色都可）。"""
     text = "家人们，这家店我替你们先探过了，欢迎过来看看。"
