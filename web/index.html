@@ -750,7 +750,7 @@
   </div>
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">准备模特</span>
-      <span class="hint">传一张模特照片直接用，或写句描述让 AI 生成</span></div>
+      <span class="hint">传一张模特照片，AI 按这个人重新生成一张；也可以只写描述，让 AI 从零生成</span></div>
     <div class="mt"><input type="file" id="tyPhoto" accept="image/*" style="font-size:13px"></div>
     <div class="mt hidden" id="tyPhotoPrevWrap"><img id="tyPhotoPrev" style="width:90px;border-radius:8px;margin-top:6px" alt=""></div>
     <div class="mt"><textarea id="tyModelPrompt" rows="2" placeholder="模特描述（可选）：例如 年轻女性，短发，休闲气质，全身站姿"></textarea></div>
@@ -759,7 +759,7 @@
       <span id="tyModelProg" style="font-size:13px;color:var(--sub)"></span>
     </div>
     <div class="err hidden" id="tyModelErr"></div>
-    <div class="hint-box hidden" id="tyNoKey" style="margin-top:10px">还没配方舟 key：去火山引擎方舟控制台开通 Seedream 4.0 模型，把 API Key 填进电脑上 promo-video 文件夹里的 config.json（doubao_api_key），重启服务就能用。只传模特照片不写描述时不用 key，直接就能用。</div>
+    <div class="hint-box hidden" id="tyNoKey" style="margin-top:10px">还没配方舟 key：去火山引擎方舟控制台开通 Seedream 4.0 模型，把 API Key 填进电脑上 promo-video 文件夹里的 config.json（doubao_api_key），重启服务就能用。</div>
     <div class="mt hidden" id="tyModelWrap">
       <div style="font-size:13px;color:var(--sub)">当前模特：</div>
       <img id="tyModelImg" style="width:120px;border-radius:10px;margin-top:6px" alt="">

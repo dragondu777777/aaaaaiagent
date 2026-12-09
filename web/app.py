@@ -353,28 +353,25 @@ def save_tryon_store(items):
 
 
 def run_ty_model_job(jid, photo_path, prompt):
-    """生成模特图：只传照片不写描述 = 直接用这张照片当模特，不调接口；
-    写了描述 = 按描述生成（有照片时以照片人物为准）；都没传 = 用默认
-    描述生成。成品存 web/tryon/<rid>/model.jpg。"""
+    """生成模特图：有照片 = 以照片人物为准，让 Seedream 重新生成一张
+    新的棚拍全身照（不是原图直出）；没照片 = 按描述从零生成。
+    成品存 web/tryon/<rid>/model.jpg。"""
     set_ty_job(jid, status="running", progress=10, message="正在准备模特…")
     rid = uuid.uuid4().hex[:12]
     rec_dir = os.path.join(TRYON_DIR, rid)
     os.makedirs(rec_dir, exist_ok=True)
     out_path = os.path.join(rec_dir, "model.jpg")
     try:
-        if photo_path and not prompt:
-            shutil.copyfile(photo_path, out_path)
+        p = prompt or MODEL_DEFAULT_PROMPT
+        if photo_path:
+            p = ("参考图 1 的人物，生成一张新的模特全身照："
+                 + p + "，保持人物的脸和身材不变，竖版全身照，"
+                   "纯色浅灰背景，专业电商摄影棚灯光")
+            img_bytes = seedream_generate(p, [photo_path])
         else:
-            p = prompt or MODEL_DEFAULT_PROMPT
-            if photo_path:
-                p = ("参考图 1 的人物，生成一张新的模特全身照："
-                     + p + "，保持人物的脸和身材不变，竖版全身照，"
-                       "纯色浅灰背景，专业电商摄影棚灯光")
-                img_bytes = seedream_generate(p, [photo_path])
-            else:
-                img_bytes = seedream_generate(p + "，竖版全身照")
-            with open(out_path, "wb") as f:
-                f.write(img_bytes)
+            img_bytes = seedream_generate(p + "，竖版全身照")
+        with open(out_path, "wb") as f:
+            f.write(img_bytes)
     except Exception as e:
         log_traceback("tryon")
         shutil.rmtree(rec_dir, ignore_errors=True)
@@ -1405,14 +1402,14 @@ class Handler(BaseHTTPRequestHandler):
                     body, self.headers.get("Content-Type", ""))
             except Exception as e:  # noqa
                 return self.send_json({"error": f"上传解析失败：{e}"}, 400)
-            prompt = (fields.get("prompt") or [""])[0].strip()
+            prompt = (fields.get("prompt") or "").strip()
             photo = next((x for x in files if x[0] == "photo"), None)
             if not photo and not prompt:
                 return self.send_json(
                     {"error": "传一张模特照片，或写一句模特描述"}, 400)
-            # 只传照片不写描述 = 直接用照片当模特，不调接口、不用 key；
-            # 其余情况都要调 Seedream，先验 key。
-            if (photo is None or prompt) and not load_seedream():
+            # 生成模特都要调 Seedream（有照片时以照片人物为准重新生成），
+            # 所以先验 key。
+            if not load_seedream():
                 return self.send_json(
                     {"error": "还没配方舟 key：去火山引擎方舟控制台开通 "
                               "Seedream 4.0 模型，把 API Key 填进电脑上 "
@@ -1459,8 +1456,8 @@ class Handler(BaseHTTPRequestHandler):
                     body, self.headers.get("Content-Type", ""))
             except Exception as e:  # noqa
                 return self.send_json({"error": f"上传解析失败：{e}"}, 400)
-            model_id = (fields.get("model_id") or [""])[0].strip()
-            extra = (fields.get("prompt") or [""])[0].strip()
+            model_id = (fields.get("model_id") or "").strip()
+            extra = (fields.get("prompt") or "").strip()
             garment = next((x for x in files if x[0] == "garment"), None)
             if not model_id:
                 return self.send_json({"error": "请先准备好模特图"}, 400)
