@@ -2319,11 +2319,14 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name):
 
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
-             shop, price, industry, sentences=None, sub_style="classic"):
+             shop, price, industry, sentences=None, sub_style="classic",
+             bgm_volume=0.18):
     """合成画面。
     视频素材自动剪辑：按配音句子切镜头、场景切换点就近贴合、每镜头缓慢
     推镜、镜头间 0.3s 淡入淡出；照片保持原有 zoompan 推镜。
-    字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。"""
+    字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。
+    bgm_volume 是混音时 BGM 的音量（配音版默认 0.18；纯音乐版传 1.0，
+    让音乐顶上去）。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
     sub = restyle_sub(sub, sub_style, workdir)
@@ -2442,10 +2445,182 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
          "-r", "30", rel(tmp)])
     run([FFMPEG, "-y", "-i", rel(tmp), "-i", rel(voice_wav), "-i", rel(bgm),
          "-filter_complex",
-         "[1:a]volume=1.0[vo];[2:a]volume=0.18[bg];"
+         f"[1:a]volume=1.0[vo];[2:a]volume={bgm_volume}[bg];"
          "[vo][bg]amix=inputs=2:duration=first:normalize=0[aout]",
          "-map", "0:v", "-map", "[aout]", "-c:v", "copy",
          "-c:a", "aac", "-shortest", rel(out)])
+
+
+# ---------- 上新合集 + 海报（一期：纯音乐合集、本地合成海报） ----------
+COLLECTION_SLOT = 2.5   # 每件单品 2.5 秒
+COLLECTION_MIN_ITEMS = 3
+COLLECTION_MAX_ITEMS = 8
+
+
+def silence_wav(dur, workdir):
+    """指定时长的静音 wav（纯音乐合集当配音轨用）。"""
+    out = os.path.join(workdir, "silence.wav")
+    run([FFMPEG, "-y", "-f", "lavfi", "-i",
+         "anullsrc=r=44100:cl=stereo", "-t", f"{dur:.2f}",
+         "-ar", "44100", rel(out)])
+    return out
+
+
+def write_collection_srt(items, slot, workdir):
+    """合集字幕（SRT）：每件单品一个事件，整段显示“名称 / ¥价格”。
+    items: [{"name":..., "price":...}, ...]。"""
+    srt = os.path.join(workdir, "collection.srt")
+    lines = []
+    for i, it in enumerate(items):
+        text = (it.get("name") or "").strip()
+        price = (it.get("price") or "").strip()
+        if price:
+            text += f"\n{price}"
+        start = i * slot + 0.05
+        end = (i + 1) * slot - 0.05
+        lines.append(f"{i + 1}\n{fmt_ts(start)} --> {fmt_ts(end)}\n"
+                     f"{text}\n")
+    with open(srt, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return srt
+
+
+def make_collection(items, bgm_style, shop, industry, workdir, out):
+    """上新合集视频：每件单品 2.5 秒推镜 + 名字价格字幕 + BGM，纯音乐。
+    items: [{"image": path, "name":..., "price":...}, ...]，3-8 件。
+    复用成片管线 assemble（不传句子 → 顺序播放，不做画面匹配）。"""
+    items = [it for it in items if it.get("image")
+             and os.path.exists(it["image"])]
+    if len(items) < COLLECTION_MIN_ITEMS:
+        raise RuntimeError(f"上新合集至少要 {COLLECTION_MIN_ITEMS} 件单品")
+    if len(items) > COLLECTION_MAX_ITEMS:
+        raise RuntimeError(f"上新合集最多 {COLLECTION_MAX_ITEMS} 件单品")
+    slot = COLLECTION_SLOT
+    dur = len(items) * slot
+    media = [it["image"] for it in items]
+    sub = write_collection_srt(items, slot, workdir)
+    voice = silence_wav(dur, workdir)
+    bgm = pick_bgm(bgm_style, dur, workdir)
+    assemble(media, voice, sub, bgm, dur, out, workdir,
+             shop, "", industry, sentences=None, sub_style="classic",
+             bgm_volume=1.0)
+    return out
+
+
+POSTER_SIZES = {"3:4": (1080, 1440), "1:1": (1080, 1080)}
+POSTER_PRICE_COLOR = "0xFFE08A"   # 浅金：五种行业底色上都看得清
+
+
+def _char_w(ch):
+    """字符占宽（按 em 计）：中文/全角 1，ASCII 约 0.55。"""
+    return 0.55 if ord(ch) < 128 else 1.0
+
+
+def _wrap_lines(text, max_width_chars):
+    """按显示宽度折行，返回行列表。"""
+    lines, cur, cur_w = [], "", 0.0
+    for ch in text:
+        w = _char_w(ch)
+        if cur_w + w > max_width_chars and cur:
+            lines.append(cur)
+            cur, cur_w = ch, w
+        else:
+            cur += ch
+            cur_w += w
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+def _poster_drawtext(text, y, fontsize, color, workdir, name):
+    """海报用 drawtext：文字写进文件（中文不怕转义），水平居中，无底框。"""
+    tf = os.path.join(workdir, name)
+    with open(tf, "w", encoding="utf-8") as f:
+        f.write(text)
+    return (f"drawtext=fontfile='{rel(FONT_FILE)}':textfile='{rel(tf)}':"
+            f"fontsize={fontsize}:fontcolor={color}:"
+            f"x=(w-text_w)/2:y={y}")
+
+
+def make_poster(images, title, subtitle, price, shop, address,
+                layout, ratio, industry, workdir, out):
+    """本地合成海报（零 API 成本，文字不会错）。
+    images: 1-4 张图；layout: single=单图主推，grid=拼图；
+    ratio: 3:4 / 1:1。底部文字带：标题、卖点、价格、店名位置。"""
+    title = (title or "").strip()
+    if not title:
+        raise RuntimeError("请填海报标题")
+    images = [p for p in images if p and os.path.exists(p)][:4]
+    if not images:
+        raise RuntimeError("海报至少要 1 张图")
+    if layout == "grid" and len(images) < 2:
+        layout = "single"
+    W, H = POSTER_SIZES.get(ratio, POSTER_SIZES["3:4"])
+    ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
+    band_color = ind["colors"]["title"]
+    # 底部文字带：1:1 的带子要更宽才装得下标题+卖点+价格+店名。
+    band_h = int(H * (0.42 if ratio == "1:1" else 0.32))
+    top_h = H - band_h
+    # ---- 顶部图片区：单图整块；拼图按张数分格 ----
+    if layout == "single":
+        cells = [(0, 0, W, top_h)]
+    elif len(images) == 2:
+        cells = [(0, 0, W // 2, top_h), (W // 2, 0, W - W // 2, top_h)]
+    elif len(images) == 3:
+        cw = W // 3
+        cells = [(0, 0, cw, top_h), (cw, 0, cw, top_h),
+                 (2 * cw, 0, W - 2 * cw, top_h)]
+    else:
+        cells = [(0, 0, W // 2, top_h // 2),
+                 (W // 2, 0, W - W // 2, top_h // 2),
+                 (0, top_h // 2, W // 2, top_h - top_h // 2),
+                 (W // 2, top_h // 2, W - W // 2, top_h - top_h // 2)]
+    inputs = []
+    for p in images:
+        inputs += ["-i", rel(p)]
+    parts = []
+    for i, (_x, _y, cw, ch) in enumerate(cells):
+        parts.append(
+            f"[{i}:v]scale={cw}:{ch}:force_original_aspect_ratio=increase,"
+            f"crop={cw}:{ch},setsar=1[cell{i}]")
+    if len(cells) == 1:
+        parts.append("[cell0]copy[top]")
+    else:
+        layout_str = "|".join(f"{x}_{y}" for (x, y, _w, _h) in cells)
+        ins = "".join(f"[cell{i}]" for i in range(len(cells)))
+        parts.append(f"{ins}xstack=inputs={len(cells)}:"
+                     f"layout={layout_str}[top]")
+    parts.append(
+        f"color=c={band_color}:size={W}x{H}[bg];"
+        f"[bg][top]overlay=0:0[base]")
+    # ---- 底部文字带：标题 / 卖点 / 价格 / 店名位置，整块在带内居中 ----
+    # 每行：(文字, 字号, 颜色, 行高系数)
+    rows = []
+    for line in _wrap_lines(title, (W - 120) / 62)[:2]:
+        rows.append((line, 62, "white", 1.35))
+    subtitle = (subtitle or "").strip()
+    if subtitle:
+        for line in _wrap_lines(subtitle, (W - 120) / 38)[:2]:
+            rows.append((line, 38, "white", 1.45))
+    price = (price or "").strip()
+    if price:
+        rows.append((price, 76, POSTER_PRICE_COLOR, 1.3))
+    shop_line = (shop or "").strip()
+    if address and (address or "").strip():
+        shop_line = (shop_line + " · " + address.strip()).strip(" ·")
+    if shop_line:
+        rows.append((shop_line, 30, "white", 1.3))
+    block_h = sum(fs * f for (_t, fs, _c, f) in rows)
+    y = top_h + max(20, (band_h - block_h) / 2)
+    cur = "base"
+    for n, (text, fs, color, factor) in enumerate(rows, 1):
+        parts.append(f"[{cur}]{_poster_drawtext(text, int(y), fs, color, workdir, f'pt_t{n}.txt')}[t{n}]")
+        cur = f"t{n}"
+        y += fs * factor
+    vchain = ";".join(parts)
+    run([FFMPEG, "-y", *inputs, "-filter_complex", vchain,
+         "-map", f"[{cur}]", "-frames:v", "1", "-q:v", "2", rel(out)])
+    return out
 
 
 def preview_voice(voice, out):

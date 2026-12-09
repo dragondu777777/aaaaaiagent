@@ -55,6 +55,7 @@ try:
     from make_promo import viggle_status, viggle_download
     from make_promo import viggle_download_url
     from make_promo import load_seedream, seedream_generate
+    from make_promo import make_collection, make_poster
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -109,6 +110,12 @@ except Exception:  # noqa
 
     def seedream_generate(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法生成图片")
+
+    def make_collection(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做上新合集")
+
+    def make_poster(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做海报")
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
 
 
@@ -367,6 +374,92 @@ def run_remix_job(jid, photo_path, motion_path, duration, cost_usd,
     save_remix_store(items[:50])
     set_rm_job(jid, status="done", progress=100, message="复刻完成",
                record_id=rid)
+
+
+# ---------- 上新合集：多单品照片 → 纯音乐视频 ----------
+COLLECTION_DIR = os.path.join(BASE, "collection")
+COLLECTION_STORE = os.path.join(BASE, "collection.json")
+COLLECTION_MIN_ITEMS = 3
+COLLECTION_MAX_ITEMS = 8
+col_jobs = {}
+col_jobs_lock = threading.Lock()
+
+
+def set_col_job(jid, **kw):
+    with col_jobs_lock:
+        col_jobs.setdefault(jid, {}).update(kw)
+        return dict(col_jobs[jid])
+
+
+def get_col_job(jid):
+    with col_jobs_lock:
+        return dict(col_jobs[jid]) if jid in col_jobs else None
+
+
+def load_collection_store():
+    try:
+        with open(COLLECTION_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_collection_store(items):
+    _atomic_write_json(COLLECTION_STORE, {"items": items})
+
+
+def run_collection_job(jid, items, bgm_style, shop, industry):
+    """上新合集在后台线程跑：复用成片管线做纯音乐视频。"""
+    set_col_job(jid, status="running", progress=10,
+                message="正在合成上新合集…")
+    rid = uuid.uuid4().hex[:12]
+    rec_dir = os.path.join(COLLECTION_DIR, rid)
+    os.makedirs(rec_dir, exist_ok=True)
+    workdir = os.path.join(COLLECTION_DIR, jid, "work")
+    os.makedirs(workdir, exist_ok=True)
+    out_path = os.path.join(rec_dir, "video.mp4")
+    try:
+        make_collection(items, bgm_style, shop, industry, workdir,
+                        out_path)
+    except Exception as e:
+        log_traceback("collection")
+        shutil.rmtree(rec_dir, ignore_errors=True)
+        shutil.rmtree(os.path.join(COLLECTION_DIR, jid),
+                      ignore_errors=True)
+        set_col_job(jid, status="error", progress=0,
+                    message=f"合集失败：{e}")
+        return
+    shutil.rmtree(os.path.join(COLLECTION_DIR, jid), ignore_errors=True)
+    dur = _probe_seconds(out_path) or len(items) * 2.5
+    rec = {"id": rid, "video": "video.mp4",
+           "duration": round(dur, 1), "count": len(items),
+           "created": int(time.time())}
+    saved = load_collection_store()
+    saved.insert(0, rec)
+    save_collection_store(saved[:50])
+    set_col_job(jid, status="done", progress=100, message="合集完成",
+                record_id=rid)
+
+
+# ---------- 海报：本地合成 ----------
+POSTER_DIR = os.path.join(BASE, "poster")
+POSTER_STORE = os.path.join(BASE, "poster.json")
+
+
+def load_poster_store():
+    try:
+        with open(POSTER_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_poster_store(items):
+    _atomic_write_json(POSTER_STORE, {"items": items})
 
 
 # ---------- AI 换装：Seedream 模特生成与试穿任务 ----------
@@ -1149,6 +1242,27 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join(TRYON_DIR, m.group(1), m.group(2) + ".jpg")
             if os.path.exists(p):
                 return self.send_file(p, "image/jpeg")
+        if path == "/api/collection/list":
+            return self.send_json({"items": load_collection_store()})
+        m = re.match(r"^/api/collection/status/([0-9a-f]+)$", path)
+        if m:
+            job = get_col_job(m.group(1))
+            if not job:
+                return self.send_json({"error": "任务不存在"}, 404)
+            return self.send_json(job)
+        m = re.match(r"^/api/collection/file/([0-9a-f]+)/video\.mp4$",
+                     path)
+        if m:
+            p = os.path.join(COLLECTION_DIR, m.group(1), "video.mp4")
+            if os.path.exists(p):
+                return self.send_file(p, "video/mp4")
+        if path == "/api/poster/list":
+            return self.send_json({"items": load_poster_store()})
+        m = re.match(r"^/api/poster/file/([0-9a-f]+)/poster\.jpg$", path)
+        if m:
+            p = os.path.join(POSTER_DIR, m.group(1), "poster.jpg")
+            if os.path.exists(p):
+                return self.send_file(p, "image/jpeg")
         m = re.match(r"^/api/tongkuan/status/([0-9a-f]+)$", path)
         if m:
             job = get_tk_job(m.group(1))
@@ -1666,6 +1780,160 @@ class Handler(BaseHTTPRequestHandler):
                      if str(x.get("id")) != rid]
             save_tryon_store(items)
             shutil.rmtree(os.path.join(TRYON_DIR, rid),
+                          ignore_errors=True)
+            return self.send_json({"ok": True})
+        if path == "/api/collection/generate":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            bgm_style = (fields.get("bgm") or "light").strip()
+            if bgm_style not in BGM_STYLES:
+                bgm_style = "light"
+            prof = default_profile() or {}
+            shop = (fields.get("shop") or "").strip() or prof.get("shop", "")
+            industry = ((fields.get("industry") or "").strip()
+                        or prof.get("industry", "") or "餐饮")
+            if industry not in INDUSTRIES:
+                industry = "餐饮"
+            try:
+                meta = json.loads(fields.get("items") or "[]")
+            except Exception:
+                return self.send_json({"error": "单品信息格式不对"}, 400)
+            imgs = [x for x in files if x[0] == "item"]
+            if len(imgs) < COLLECTION_MIN_ITEMS:
+                return self.send_json(
+                    {"error": f"上新合集至少要 {COLLECTION_MIN_ITEMS} 张图"},
+                    400)
+            if len(imgs) > COLLECTION_MAX_ITEMS:
+                return self.send_json(
+                    {"error": f"上新合集最多 {COLLECTION_MAX_ITEMS} 张图"},
+                    400)
+            if not isinstance(meta, list) or len(meta) != len(imgs):
+                return self.send_json({"error": "单品信息和图片对不上"}, 400)
+            jid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(COLLECTION_DIR, jid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            items = []
+            for i, ((_, name, data), m) in enumerate(zip(imgs, meta), 1):
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    return self.send_json(
+                        {"error": f"第 {i} 张只支持 jpg/png/webp"}, 400)
+                item_name = str((m or {}).get("name") or "").strip()
+                if not item_name:
+                    return self.send_json(
+                        {"error": f"第 {i} 张没填单品名称"}, 400)
+                p = os.path.join(workdir, f"item_{i}" + ext)
+                with open(p, "wb") as fh:
+                    fh.write(data)
+                p = _downscale_image(p)
+                items.append({"image": p, "name": item_name,
+                              "price": str((m or {}).get("price") or "")
+                                     .strip()})
+            set_col_job(jid, status="queued", progress=0,
+                        message="排队中…", created=time.time())
+            threading.Thread(target=run_collection_job,
+                             args=(jid, items, bgm_style, shop, industry),
+                             daemon=True).start()
+            return self.send_json({"id": jid})
+        if path == "/api/collection/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            rid = str(data.get("id") or "")
+            items = [x for x in load_collection_store()
+                     if str(x.get("id")) != rid]
+            save_collection_store(items)
+            shutil.rmtree(os.path.join(COLLECTION_DIR, rid),
+                          ignore_errors=True)
+            return self.send_json({"ok": True})
+        if path == "/api/poster/generate":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            title = (fields.get("title") or "").strip()
+            subtitle = (fields.get("subtitle") or "").strip()
+            price = (fields.get("price") or "").strip()
+            prof = default_profile() or {}
+            shop = (fields.get("shop") or "").strip() or prof.get("shop", "")
+            address = ((fields.get("address") or "").strip()
+                       or prof.get("location", ""))
+            industry = ((fields.get("industry") or "").strip()
+                        or prof.get("industry", "") or "餐饮")
+            if industry not in INDUSTRIES:
+                industry = "餐饮"
+            layout = (fields.get("layout") or "single").strip()
+            if layout not in ("single", "grid"):
+                layout = "single"
+            ratio = (fields.get("ratio") or "3:4").strip()
+            if ratio not in ("3:4", "1:1"):
+                ratio = "3:4"
+            if not title:
+                return self.send_json({"error": "请填海报标题"}, 400)
+            imgs = [x for x in files if x[0] == "image"]
+            if not imgs:
+                return self.send_json({"error": "请先上传图片"}, 400)
+            if len(imgs) > 4:
+                return self.send_json({"error": "海报最多 4 张图"}, 400)
+            rid = uuid.uuid4().hex[:12]
+            rec_dir = os.path.join(POSTER_DIR, rid)
+            os.makedirs(rec_dir, exist_ok=True)
+            workdir = os.path.join(POSTER_DIR, rid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            paths = []
+            for i, (_, name, data) in enumerate(imgs, 1):
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    return self.send_json(
+                        {"error": f"第 {i} 张只支持 jpg/png/webp"}, 400)
+                p = os.path.join(workdir, f"img_{i}" + ext)
+                with open(p, "wb") as fh:
+                    fh.write(data)
+                paths.append(_downscale_image(p))
+            out_path = os.path.join(rec_dir, "poster.jpg")
+            try:
+                make_poster(paths, title, subtitle, price, shop, address,
+                            layout, ratio, industry, workdir, out_path)
+            except Exception as e:
+                log_traceback("poster")
+                shutil.rmtree(rec_dir, ignore_errors=True)
+                return self.send_json({"error": f"海报失败：{e}"}, 400)
+            shutil.rmtree(workdir, ignore_errors=True)
+            rec = {"id": rid, "image": "poster.jpg", "title": title,
+                   "layout": layout, "ratio": ratio,
+                   "created": int(time.time())}
+            saved = load_poster_store()
+            saved.insert(0, rec)
+            save_poster_store(saved[:50])
+            return self.send_json({"id": rid, "image":
+                                   f"/api/poster/file/{rid}/poster.jpg"})
+        if path == "/api/poster/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            rid = str(data.get("id") or "")
+            items = [x for x in load_poster_store()
+                     if str(x.get("id")) != rid]
+            save_poster_store(items)
+            shutil.rmtree(os.path.join(POSTER_DIR, rid),
                           ignore_errors=True)
             return self.send_json({"ok": True})
         if path != "/api/generate":

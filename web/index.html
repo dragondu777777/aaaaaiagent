@@ -595,6 +595,26 @@
       </span>
       <span class="arr"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
     </button>
+    <button type="button" class="card" data-view="collection" style="width:100%;text-align:left;display:flex;gap:10px;align-items:center;margin-bottom:12px;cursor:pointer">
+      <span class="fic" style="background:linear-gradient(135deg,#10b981,#06b6d4);width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m7 4 3 16M17 4l-3 16M2 9h20M2 15h20"/></svg>
+      </span>
+      <span style="flex:1;min-width:0">
+        <span style="font-size:15px;font-weight:700;color:var(--ink)">上新合集</span>
+        <span style="display:block;font-size:12.5px;color:var(--faint);margin-top:2px">3–8 件单品图，一键剪成上新视频，配音乐就能发</span>
+      </span>
+      <span class="arr"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+    </button>
+    <button type="button" class="card" data-view="poster" style="width:100%;text-align:left;display:flex;gap:10px;align-items:center;margin-bottom:12px;cursor:pointer">
+      <span class="fic" style="background:linear-gradient(135deg,#f59e0b,#f97316);width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/></svg>
+      </span>
+      <span style="flex:1;min-width:0">
+        <span style="font-size:15px;font-weight:700;color:var(--ink)">海报生成</span>
+        <span style="display:block;font-size:12.5px;color:var(--faint);margin-top:2px">单品图加标题价格，一键出海报，发朋友圈和抖音图文</span>
+      </span>
+      <span class="arr"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></span>
+    </button>
   </section>
   <section class="view" id="view-voice">
   <div class="view-head">
@@ -806,6 +826,83 @@
     <div id="tyHistory"></div>
   </div>
   </section>
+  <section class="view" id="view-collection">
+  <div class="view-head">
+    <button type="button" class="back" data-view="smart" aria-label="返回素材智能成片"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">上新合集</span><span class="s">多件单品一键剪成上新视频</span>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">上传单品图</span>
+      <span class="hint">3–8 张，每件 2.5 秒，配音乐就能发</span></div>
+    <div class="mt"><input type="file" id="colFiles" accept="image/*" multiple style="font-size:13px"></div>
+    <div class="mt" id="colList"></div>
+    <div class="mt"><div class="lbl">背景音乐</div>
+      <div class="seg" id="colBgmSeg">
+        <button type="button" data-v="light" class="on">轻快</button>
+        <button type="button" data-v="calm">舒缓</button>
+        <button type="button" data-v="lively">动感</button>
+      </div></div>
+    <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn-pri" id="colGo">生成合集视频</button>
+      <span id="colProg" style="font-size:13px;color:var(--sub)"></span>
+    </div>
+    <div class="err hidden" id="colErr"></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:6px">本地合成，不花 API 的钱；店名和行业按默认档案自动带上</div>
+  </div>
+  <div class="card hidden" id="colResult">
+    <div class="step"><span class="n">✓</span><span class="t">合集完成</span></div>
+    <video id="colVideo" controls playsinline style="width:100%;border-radius:10px;margin-top:8px;background:#000"></video>
+    <div style="margin-top:8px;font-size:13px;color:var(--sub)" id="colMeta"></div>
+    <div class="row" style="margin-top:8px"><a class="btn-pri" id="colDownload" href="#" download="上新合集.mp4" style="text-decoration:none;display:inline-block;padding:9px 16px">下载视频</a></div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">≡</span><span class="t">我的合集</span></div>
+    <div id="colHistory"></div>
+  </div>
+  </section>
+  <section class="view" id="view-poster">
+  <div class="view-head">
+    <button type="button" class="back" data-view="smart" aria-label="返回素材智能成片"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+    <span class="t">海报生成</span><span class="s">单品图加标题价格，一键出海报</span>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">上传图片</span>
+      <span class="hint">1–4 张；单图主推用 1 张，拼图用 2–4 张</span></div>
+    <div class="mt"><input type="file" id="poFiles" accept="image/*" multiple style="font-size:13px"></div>
+    <div class="mt" id="poList"></div>
+    <div class="mt"><div class="lbl">版式</div>
+      <div class="seg" id="poLayoutSeg">
+        <button type="button" data-v="single" class="on">单图主推</button>
+        <button type="button" data-v="grid">拼图</button>
+      </div></div>
+    <div class="mt"><div class="lbl">尺寸</div>
+      <div class="seg" id="poRatioSeg">
+        <button type="button" data-v="3:4" class="on">3:4 · 抖音图文</button>
+        <button type="button" data-v="1:1">1:1 · 朋友圈</button>
+      </div></div>
+    <div class="mt"><div class="lbl">标题（必填）</div>
+      <input type="text" id="poTitle" placeholder="例如：冬季上新 / 招牌红烧肉 38 元" maxlength="40"></div>
+    <div class="mt"><div class="lbl">卖点（可选）</div>
+      <input type="text" id="poSubtitle" placeholder="例如：现点现做，端上桌还冒着热气" maxlength="60"></div>
+    <div class="mt"><div class="lbl">价格（可选）</div>
+      <input type="text" id="poPrice" placeholder="例如：¥38 / 3 件 99 元" maxlength="30"></div>
+    <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn-pri" id="poGo">生成海报</button>
+      <span id="poProg" style="font-size:13px;color:var(--sub)"></span>
+    </div>
+    <div class="err hidden" id="poErr"></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:6px">本地合成，文字不会错；店名和位置按默认档案自动带上</div>
+  </div>
+  <div class="card hidden" id="poResult">
+    <div class="step"><span class="n">✓</span><span class="t">海报完成</span></div>
+    <img id="poImg" style="width:100%;border-radius:10px;margin-top:8px" alt="">
+    <div class="row" style="margin-top:8px"><a class="btn-pri" id="poDownload" href="#" download="海报.jpg" style="text-decoration:none;display:inline-block;padding:9px 16px">下载海报</a></div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">≡</span><span class="t">我的海报</span></div>
+    <div id="poHistory"></div>
+  </div>
+  </section>
   <section class="view" id="view-learn">
   <div class="view-head">
     <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
@@ -1009,6 +1106,8 @@ function showView(name) {
   if (name === "tongkuan") loadTkHistory();
   if (name === "remix") { loadRemixHistory(); updateRemixKeyHint(); }
   if (name === "tryon") { loadTryonHistory(); updateTryonKeyHint(); }
+  if (name === "collection") loadColHistory();
+  if (name === "poster") loadPoHistory();
 }
 document.querySelectorAll("[data-view]").forEach(el => {
   el.addEventListener("click", () => showView(el.dataset.view));
@@ -1934,6 +2033,244 @@ $("tyGo").onclick = async () => {
 
 $("tyToRemix").onclick = () => {
   if (tyResultId) sendToRemix(tyResultId);
+};
+
+/* ============ 上新合集 ============ */
+let colItems = [];  // {file, name, price}
+let colBgm = "light";
+
+function showColErr(msg) {
+  const el = $("colErr");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function renderColList() {
+  $("colList").innerHTML = colItems.map((it, i) => `
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+      <img src="${URL.createObjectURL(it.file)}" style="width:52px;height:52px;object-fit:cover;border-radius:8px" alt="">
+      <input type="text" placeholder="单品名称（必填）" maxlength="20" data-col-name="${i}" value="${esc(it.name)}" style="flex:1;min-width:0">
+      <input type="text" placeholder="价格" maxlength="20" data-col-price="${i}" value="${esc(it.price)}" style="width:86px">
+      <button type="button" class="btn-sec" data-col-del="${i}" style="color:#dc2626">删</button>
+    </div>`).join("");
+  document.querySelectorAll("[data-col-name]").forEach(inp => {
+    inp.oninput = () => { colItems[+inp.dataset.colName].name = inp.value; };
+  });
+  document.querySelectorAll("[data-col-price]").forEach(inp => {
+    inp.oninput = () => { colItems[+inp.dataset.colPrice].price = inp.value; };
+  });
+  document.querySelectorAll("[data-col-del]").forEach(b => {
+    b.onclick = () => { colItems.splice(+b.dataset.colDel, 1); renderColList(); };
+  });
+}
+
+$("colFiles").onchange = () => {
+  for (const f of $("colFiles").files) {
+    if (colItems.length >= 8) break;
+    colItems.push({file: f, name: "", price: ""});
+  }
+  $("colFiles").value = "";
+  renderColList();
+};
+
+document.querySelectorAll("#colBgmSeg button").forEach(b => {
+  b.onclick = () => {
+    colBgm = b.dataset.v;
+    document.querySelectorAll("#colBgmSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+  };
+});
+
+function showColResult(rec) {
+  $("colResult").classList.remove("hidden");
+  $("colVideo").src = "/api/collection/file/" + rec.id + "/video.mp4";
+  $("colMeta").textContent = `${rec.count || 0} 件单品 · 时长 ${rec.duration || 0} 秒`;
+  $("colDownload").href = "/api/collection/file/" + rec.id + "/video.mp4";
+  $("colResult").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+async function loadColHistory() {
+  try {
+    const j = await fetchJson("/api/collection/list");
+    const items = j.items || [];
+    $("colHistory").innerHTML = items.length ? items.map(r => `
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+        <video src="/api/collection/file/${r.id}/video.mp4" preload="metadata" style="width:40px;height:70px;object-fit:cover;border-radius:6px;background:#000" muted></video>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:600">上新合集 · ${r.count || 0} 件 · ${r.duration || 0} 秒</div>
+          <div style="font-size:12px;color:var(--faint)">${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
+        </div>
+        <button type="button" class="btn-sec" data-col-open="${r.id}">打开</button>
+        <button type="button" class="btn-sec" data-col-del="${r.id}" style="color:#dc2626">删除</button>
+      </div>`).join("") : `<div style="font-size:13px;color:var(--faint);margin-top:8px">还没有合集记录</div>`;
+    document.querySelectorAll("[data-col-open]").forEach(b => {
+      b.onclick = () => {
+        const r = items.find(x => x.id === b.dataset.colOpen);
+        if (r) showColResult(r);
+      };
+    });
+    document.querySelectorAll("[data-col-del]").forEach(b => {
+      b.onclick = async () => {
+        if (!confirm("删除这条合集记录？")) return;
+        await fetch("/api/collection/delete", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: b.dataset.colDel})});
+        loadColHistory();
+      };
+    });
+  } catch (e) { /* 合集列表失败不影响主流程 */ }
+}
+
+$("colGo").onclick = async () => {
+  $("colErr").classList.add("hidden");
+  if (colItems.length < 3) return showColErr("上新合集至少要 3 张单品图");
+  for (let i = 0; i < colItems.length; i++) {
+    if (!colItems[i].name.trim()) return showColErr(`第 ${i + 1} 张没填单品名称`);
+  }
+  $("colGo").disabled = true;
+  $("colProg").textContent = "正在合成…";
+  let tid;
+  try {
+    const fd = new FormData();
+    for (const it of colItems) fd.append("item", it.file);
+    fd.append("items", JSON.stringify(colItems.map(it => ({name: it.name.trim(), price: it.price.trim()}))));
+    fd.append("bgm", colBgm);
+    const prof = defaultProf();
+    if (prof) { fd.append("shop", prof.shop || ""); fd.append("industry", prof.industry || ""); }
+    const r = await fetch("/api/collection/generate", {method: "POST", body: fd});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "提交失败");
+    tid = j.id;
+  } catch (e) { $("colGo").disabled = false; $("colProg").textContent = ""; return showColErr(e.message); }
+  const timer = setInterval(async () => {
+    try {
+      const j = await fetchJson("/api/collection/status/" + tid);
+      $("colProg").textContent = j.message || "生成中…";
+      if (j.status === "done") {
+        clearInterval(timer);
+        $("colGo").disabled = false;
+        $("colProg").textContent = "";
+        const list = await fetchJson("/api/collection/list");
+        const rec = (list.items || []).find(x => x.id === j.record_id);
+        if (rec) showColResult(rec);
+        loadColHistory();
+      } else if (j.status === "error") {
+        clearInterval(timer);
+        $("colGo").disabled = false;
+        $("colProg").textContent = "";
+        showColErr(j.message || "合集失败");
+      }
+    } catch (e) { clearInterval(timer); $("colGo").disabled = false; $("colProg").textContent = ""; showColErr("连不上本机服务"); }
+  }, 3000);
+};
+
+/* ============ 海报生成 ============ */
+let poFiles = [];
+let poLayout = "single";
+let poRatio = "3:4";
+
+function showPoErr(msg) {
+  const el = $("poErr");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function renderPoList() {
+  $("poList").innerHTML = poFiles.map((f, i) => `
+    <span style="display:inline-block;position:relative;margin:0 8px 8px 0;vertical-align:top">
+      <img src="${URL.createObjectURL(f)}" style="width:64px;height:64px;object-fit:cover;border-radius:8px" alt="">
+      <span style="position:absolute;left:0;bottom:0;font-size:11px;color:#fff;background:rgba(0,0,0,.6);border-radius:0 6px 0 8px;padding:1px 6px">${i === 0 ? "主图" : "图 " + (i + 1)}</span>
+      <button type="button" data-po-del="${i}" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:12px;line-height:1;cursor:pointer">×</button>
+    </span>`).join("");
+  document.querySelectorAll("[data-po-del]").forEach(b => {
+    b.onclick = () => { poFiles.splice(+b.dataset.poDel, 1); renderPoList(); };
+  });
+}
+
+$("poFiles").onchange = () => {
+  for (const f of $("poFiles").files) {
+    if (poFiles.length >= 4) break;
+    poFiles.push(f);
+  }
+  $("poFiles").value = "";
+  renderPoList();
+};
+
+document.querySelectorAll("#poLayoutSeg button").forEach(b => {
+  b.onclick = () => {
+    poLayout = b.dataset.v;
+    document.querySelectorAll("#poLayoutSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+  };
+});
+document.querySelectorAll("#poRatioSeg button").forEach(b => {
+  b.onclick = () => {
+    poRatio = b.dataset.v;
+    document.querySelectorAll("#poRatioSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+  };
+});
+
+function showPoResult(rec) {
+  $("poResult").classList.remove("hidden");
+  $("poImg").src = "/api/poster/file/" + rec.id + "/poster.jpg";
+  $("poDownload").href = "/api/poster/file/" + rec.id + "/poster.jpg";
+  $("poResult").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+async function loadPoHistory() {
+  try {
+    const j = await fetchJson("/api/poster/list");
+    const items = j.items || [];
+    $("poHistory").innerHTML = items.length ? items.map(r => `
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+        <img src="/api/poster/file/${r.id}/poster.jpg" style="width:40px;height:53px;object-fit:cover;border-radius:6px" alt="">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:600">${esc(r.title || "海报")}</div>
+          <div style="font-size:12px;color:var(--faint)">${r.ratio || ""} · ${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
+        </div>
+        <button type="button" class="btn-sec" data-po-open="${r.id}">打开</button>
+        <button type="button" class="btn-sec" data-po-del="${r.id}" style="color:#dc2626">删除</button>
+      </div>`).join("") : `<div style="font-size:13px;color:var(--faint);margin-top:8px">还没有海报记录</div>`;
+    document.querySelectorAll("[data-po-open]").forEach(b => {
+      b.onclick = () => {
+        const r = items.find(x => x.id === b.dataset.poOpen);
+        if (r) showPoResult(r);
+      };
+    });
+    document.querySelectorAll("[data-po-del]").forEach(b => {
+      b.onclick = async () => {
+        if (!confirm("删除这张海报？")) return;
+        await fetch("/api/poster/delete", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: b.dataset.poDel})});
+        loadPoHistory();
+      };
+    });
+  } catch (e) { /* 海报列表失败不影响主流程 */ }
+}
+
+$("poGo").onclick = async () => {
+  $("poErr").classList.add("hidden");
+  const title = $("poTitle").value.trim();
+  if (!poFiles.length) return showPoErr("请先上传图片");
+  if (!title) return showPoErr("请填海报标题");
+  $("poGo").disabled = true;
+  $("poProg").textContent = "正在生成海报…";
+  try {
+    const fd = new FormData();
+    for (const f of poFiles) fd.append("image", f);
+    fd.append("title", title);
+    fd.append("subtitle", $("poSubtitle").value.trim());
+    fd.append("price", $("poPrice").value.trim());
+    fd.append("layout", poLayout);
+    fd.append("ratio", poRatio);
+    const prof = defaultProf();
+    if (prof) { fd.append("shop", prof.shop || ""); fd.append("address", prof.location || ""); fd.append("industry", prof.industry || ""); }
+    const r = await fetch("/api/poster/generate", {method: "POST", body: fd});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "生成失败");
+    $("poGo").disabled = false;
+    $("poProg").textContent = "";
+    showPoResult({id: j.id});
+    loadPoHistory();
+  } catch (e) { $("poGo").disabled = false; $("poProg").textContent = ""; showPoErr(e.message); }
 };
 
 $("go").onclick = async () => {
