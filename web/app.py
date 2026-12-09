@@ -57,6 +57,9 @@ try:
     from make_promo import load_seedream, seedream_generate
     from make_promo import make_collection, make_poster
     from make_promo import ai_poster_generate
+    from make_promo import load_seedance, seedance_submit
+    from make_promo import seedance_status, seedance_download
+    from make_promo import videogen_prompt, VIDEOGEN_MOTIONS
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -120,6 +123,23 @@ except Exception:  # noqa
 
     def ai_poster_generate(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法做 AI 海报")
+
+    def load_seedance():  # noqa
+        return "", "doubao-seedance-1-0-pro-250528"
+
+    def seedance_submit(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做图生视频")
+
+    def seedance_status(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法查询图生视频")
+
+    def seedance_download(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法下载图生视频")
+
+    def videogen_prompt(motion, duration):  # noqa
+        return ""
+
+    VIDEOGEN_MOTIONS = {}
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
 
 
@@ -464,6 +484,91 @@ def load_poster_store():
 
 def save_poster_store(items):
     _atomic_write_json(POSTER_STORE, {"items": items})
+
+
+# ---------- 图生视频：Seedance 首帧图生视频 ----------
+VIDEOGEN_DIR = os.path.join(BASE, "videogen")
+VIDEOGEN_STORE = os.path.join(BASE, "videogen.json")
+VIDEOGEN_POLL_SECONDS = 10
+VIDEOGEN_TIMEOUT_SECONDS = 15 * 60
+vg_jobs = {}
+vg_jobs_lock = threading.Lock()
+
+
+def set_vg_job(jid, **kw):
+    with vg_jobs_lock:
+        vg_jobs.setdefault(jid, {}).update(kw)
+        return dict(vg_jobs[jid])
+
+
+def get_vg_job(jid):
+    with vg_jobs_lock:
+        return dict(vg_jobs[jid]) if jid in vg_jobs else None
+
+
+def load_videogen_store():
+    try:
+        with open(VIDEOGEN_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_videogen_store(items):
+    _atomic_write_json(VIDEOGEN_STORE, {"items": items})
+
+
+def run_vg_job(jid, image_path, motion, duration, resolution):
+    """图生视频在后台线程跑：提交 Seedance 任务 → 轮询 → 下载保存。"""
+    set_vg_job(jid, status="running", progress=5,
+               message="正在提交给 Seedance…")
+    rid = uuid.uuid4().hex[:12]
+    rec_dir = os.path.join(VIDEOGEN_DIR, rid)
+    os.makedirs(rec_dir, exist_ok=True)
+    out_path = os.path.join(rec_dir, "video.mp4")
+    try:
+        prompt = videogen_prompt(motion, duration)
+        task_id = seedance_submit(image_path, prompt, duration,
+                                  resolution)
+    except Exception as e:
+        log_traceback("videogen")
+        shutil.rmtree(rec_dir, ignore_errors=True)
+        set_vg_job(jid, status="error", progress=0,
+                   message=f"提交失败：{e}")
+        return
+    set_vg_job(jid, progress=15, message="Seedance 正在生成…")
+    deadline = time.time() + VIDEOGEN_TIMEOUT_SECONDS
+    try:
+        while True:
+            if time.time() > deadline:
+                raise RuntimeError("生成超时（15 分钟没出结果），重做一次")
+            status, video_url, err = seedance_status(task_id)
+            if status == "succeeded" and video_url:
+                break
+            if status in ("failed", "cancelled", "expired"):
+                raise RuntimeError(f"Seedance 生成失败：{err or status}")
+            if status not in ("queued", "running", ""):
+                raise RuntimeError(f"Seedance 状态异常：{status} {err}")
+            time.sleep(VIDEOGEN_POLL_SECONDS)
+        set_vg_job(jid, progress=85, message="正在下载视频…")
+        seedance_download(video_url, out_path)
+    except Exception as e:
+        log_traceback("videogen")
+        shutil.rmtree(rec_dir, ignore_errors=True)
+        set_vg_job(jid, status="error", progress=0,
+                   message=f"图生视频失败：{e}")
+        return
+    dur = _probe_seconds(out_path) or float(duration)
+    rec = {"id": rid, "video": "video.mp4",
+           "duration": round(dur, 1), "motion": motion,
+           "resolution": resolution, "created": int(time.time())}
+    saved = load_videogen_store()
+    saved.insert(0, rec)
+    save_videogen_store(saved[:50])
+    set_vg_job(jid, status="done", progress=100, message="生成完成",
+               record_id=rid)
 
 
 # ---------- AI 换装：Seedream 模特生成与试穿任务 ----------
@@ -1215,6 +1320,11 @@ class Handler(BaseHTTPRequestHandler):
                                    "doubao_configured": bool(dk and dep),
                                    "viggle_configured": bool(load_viggle()),
                                    "seedream_configured": bool(load_seedream()),
+                                   "seedance_configured":
+                                       bool(load_seedance()[0]),
+                                   "videogen_motions":
+                                       {k: v[0] for k, v
+                                        in VIDEOGEN_MOTIONS.items()},
                                    "bgm_styles": BGM_STYLES})
         if path == "/api/tongkuan/list":
             return self.send_json({"items": load_tongkuan_store()})
@@ -1267,6 +1377,20 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join(POSTER_DIR, m.group(1), "poster.jpg")
             if os.path.exists(p):
                 return self.send_file(p, "image/jpeg")
+        if path == "/api/videogen/list":
+            return self.send_json({"items": load_videogen_store()})
+        m = re.match(r"^/api/videogen/status/([0-9a-f]+)$", path)
+        if m:
+            job = get_vg_job(m.group(1))
+            if not job:
+                return self.send_json({"error": "任务不存在"}, 404)
+            return self.send_json(job)
+        m = re.match(r"^/api/videogen/file/([0-9a-f]+)/video\.mp4$",
+                     path)
+        if m:
+            p = os.path.join(VIDEOGEN_DIR, m.group(1), "video.mp4")
+            if os.path.exists(p):
+                return self.send_file(p, "video/mp4")
         m = re.match(r"^/api/tongkuan/status/([0-9a-f]+)$", path)
         if m:
             job = get_tk_job(m.group(1))
@@ -1952,6 +2076,64 @@ class Handler(BaseHTTPRequestHandler):
                      if str(x.get("id")) != rid]
             save_poster_store(items)
             shutil.rmtree(os.path.join(POSTER_DIR, rid),
+                          ignore_errors=True)
+            return self.send_json({"ok": True})
+        if path == "/api/videogen/generate":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            motion = (fields.get("motion") or "push").strip()
+            if motion not in VIDEOGEN_MOTIONS:
+                motion = "push"
+            try:
+                duration = int((fields.get("duration") or "5").strip())
+            except ValueError:
+                duration = 5
+            if duration not in (5, 10):
+                duration = 5
+            resolution = (fields.get("resolution") or "720p").strip()
+            if resolution not in ("720p", "1080p"):
+                resolution = "720p"
+            imgs = [x for x in files if x[0] == "image"]
+            if not imgs:
+                return self.send_json({"error": "请先上传商品图"}, 400)
+            _, img_name, img_data = imgs[0]
+            ext = os.path.splitext(img_name)[1].lower()
+            if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                return self.send_json(
+                    {"error": "商品图只支持 jpg/png/webp"}, 400)
+            jid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(VIDEOGEN_DIR, jid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            img_path = os.path.join(workdir, "image" + ext)
+            with open(img_path, "wb") as fh:
+                fh.write(img_data)
+            img_path = _downscale_image(img_path)
+            set_vg_job(jid, status="queued", progress=0,
+                       message="排队中…", created=time.time())
+            threading.Thread(target=run_vg_job,
+                             args=(jid, img_path, motion, duration,
+                                   resolution),
+                             daemon=True).start()
+            return self.send_json({"id": jid})
+        if path == "/api/videogen/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            rid = str(data.get("id") or "")
+            items = [x for x in load_videogen_store()
+                     if str(x.get("id")) != rid]
+            save_videogen_store(items)
+            shutil.rmtree(os.path.join(VIDEOGEN_DIR, rid),
                           ignore_errors=True)
             return self.send_json({"ok": True})
         if path != "/api/generate":

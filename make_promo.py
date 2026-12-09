@@ -630,6 +630,159 @@ def seedream_generate(prompt, image_paths=None):
         raise RuntimeError(f"Seedream 返回解析失败：{e}")
 
 
+# ---------- 火山方舟 Seedance 图生视频 ----------
+# 依据：方舟官方文档《创建视频生成任务》
+# （POST /api/v3/contents/generations/tasks，异步任务 + 轮询查询，
+# 2026-12-09 核对）。1.0 Pro 是性价比款：无声、5/10 秒，720p 5 秒约 ¥2、
+# 1080p 5 秒约 ¥3.7；水印可关。模型名如方舟控制台显示的不一样，
+# 在 config.json 里填 seedance_model 改，不用改代码。
+SEEDANCE_MODEL_DEFAULT = "doubao-seedance-1-0-pro-250528"
+SEEDANCE_TIMEOUT = 60
+
+
+def load_seedance():
+    """Seedance 配置：(api_key, model)。复用方舟 key（和豆包对话同一个）。
+    没配 key 返回 (\"\", 默认模型名)。"""
+    key, _ep = load_doubao()
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    model = (os.environ.get("SEEDANCE_MODEL")
+             or cfg.get("seedance_model") or "").strip()
+    return key, model or SEEDANCE_MODEL_DEFAULT
+
+
+VIDEOGEN_MOTIONS = {
+    "push": ("缓慢推近", "镜头缓慢向前推近，商品始终保持完整清晰，"
+             "背景轻微虚化，画面稳定不抖动"),
+    "orbit": ("环绕展示", "镜头围绕商品缓慢环绕移动，多角度展示商品，"
+              "画面稳定流畅"),
+    "closeup": ("细节特写", "镜头缓慢推近到商品细节处，展现质感和做工，"
+                "画面稳定清晰"),
+    "ambient": ("氛围动态", "商品保持不动，周围环境自然生动：食物冒出热气、"
+                "衣物轻微飘动、光影缓缓变化，画面真实自然"),
+}
+
+
+def _seedance_err(resp):
+    return resp.text[:300]
+
+
+def seedance_submit(image_path, prompt, duration=5, resolution="720p"):
+    """提交图生视频任务，返回 task_id。
+    首帧图生视频：content 里 text + image_url（role=first_frame），
+    比例固定 9:16（抖音竖版），水印关掉。"""
+    import requests
+    key, model = load_seedance()
+    if not key:
+        raise RuntimeError("还没配方舟 key：去火山引擎方舟控制台开通 "
+                           "Seedance 模型，把 API Key 填进电脑上 "
+                           "promo-video 文件夹里的 config.json"
+                           "（doubao_api_key），重启服务就能用")
+    body = {"model": model,
+            "content": [{"type": "text", "text": prompt},
+                        {"type": "image_url",
+                         "image_url": {"url": _img_data_url(image_path)},
+                         "role": "first_frame"}],
+            "resolution": resolution, "ratio": "9:16",
+            "duration": duration, "watermark": False}
+    try:
+        r = requests.post(DOUBAO_BASE + "/contents/generations/tasks",
+                          headers={"Content-Type": "application/json",
+                                   "Authorization": f"Bearer {key}"},
+                          json=body, timeout=SEEDANCE_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"Seedance 提交失败（网络）：{e}")
+    if r.status_code == 401:
+        raise RuntimeError("方舟 key 不对（401）：检查 config.json 里的 "
+                           "doubao_api_key 是否复制完整。方舟原话："
+                           + _seedance_err(r))
+    if r.status_code in (403, 404):
+        raise RuntimeError("Seedance 模型还没开通或模型名对不上"
+                           f"（{r.status_code}）：去火山方舟控制台的"
+                           "开通管理里确认开的是 Doubao-Seedance-1.0-pro；"
+                           "如果控制台显示的模型名不一样，把它填进 "
+                           "config.json 的 seedance_model 再试。方舟原话："
+                           + _seedance_err(r))
+    if r.status_code == 429:
+        raise RuntimeError("Seedance 额度用完了（429）：去火山方舟控制台"
+                           "充值或买资源包后再试。方舟原话："
+                           + _seedance_err(r))
+    if r.status_code != 200:
+        raise RuntimeError(f"Seedance 提交失败（{r.status_code}）："
+                           + _seedance_err(r))
+    try:
+        return r.json()["id"]
+    except Exception as e:
+        raise RuntimeError(f"Seedance 提交返回解析失败：{e}")
+
+
+def seedance_status(task_id):
+    """查询任务：返回 (status, video_url, error)。
+    status: queued/running/succeeded/failed/cancelled/expired；
+    成功时 video_url 24 小时有效。"""
+    import requests
+    key, _model = load_seedance()
+    if not key:
+        raise RuntimeError("还没配方舟 key")
+    try:
+        r = requests.get(
+            DOUBAO_BASE + f"/contents/generations/tasks/{task_id}",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=SEEDANCE_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"Seedance 查询失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError(f"Seedance 查询失败（{r.status_code}）："
+                           + _seedance_err(r))
+    try:
+        data = r.json()
+    except Exception as e:
+        raise RuntimeError(f"Seedance 查询返回解析失败：{e}")
+    status = str(data.get("status") or "")
+    content = data.get("content") or {}
+    video_url = content.get("video_url") or ""
+    err = data.get("error") or {}
+    err_msg = ""
+    if isinstance(err, dict):
+        err_msg = str(err.get("message") or err.get("code") or "")
+    elif err:
+        err_msg = str(err)
+    return status, video_url, err_msg
+
+
+def seedance_download(video_url, out_path):
+    """video_url 24 小时有效，下载保存到本地。"""
+    import requests
+    try:
+        r = requests.get(video_url, timeout=300, stream=True)
+    except Exception as e:
+        raise RuntimeError(f"Seedance 视频下载失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError("Seedance 视频下载失败"
+                           f"（{r.status_code}），链接可能过期了，重做一次")
+    with open(out_path, "wb") as f:
+        for chunk in r.iter_content(chunk_size=1 << 20):
+            if chunk:
+                f.write(chunk)
+    return out_path
+
+
+def videogen_prompt(motion, duration):
+    """图生视频提示词：运镜 + 商品保真 + 禁文字水印。"""
+    label, desc = VIDEOGEN_MOTIONS.get(motion,
+                                       VIDEOGEN_MOTIONS["push"])
+    return (f"根据这张商品照片生成一段{duration}秒竖版短视频：{desc}。"
+            "要求：商品外观、颜色、形状保持原样，不要改动商品本身，"
+            "不要出现任何文字、字母、价格和水印，画面真实自然，"
+            "适合抖音发布。")
+
+
 def asr_transcribe(wav_path):
     """DashScope Paraformer 实时语音识别：直接传本地 wav 文件识别。
     依据：官方 Python SDK 文档——recognize_file 针对本地文件识别，
