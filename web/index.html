@@ -772,11 +772,14 @@
     </div>
   </div>
   <div class="card">
-    <div class="step"><span class="n">2</span><span class="t">上传衣服</span>
-      <span class="hint">平铺或白底单品图效果最好</span></div>
-    <div class="mt"><input type="file" id="tyGarment" accept="image/*" style="font-size:13px"></div>
-    <div class="mt hidden" id="tyGarmentPrevWrap"><img id="tyGarmentPrev" style="width:90px;border-radius:8px;margin-top:6px" alt=""></div>
-    <div class="mt"><textarea id="tyExtraPrompt" rows="2" placeholder="补充要求（可选）：例如 再搭一条牛仔裤和白鞋"></textarea></div>
+    <div class="step"><span class="n">2</span><span class="t">上传衣服和背景</span>
+      <span class="hint">前面传衣服（上衣、裤子…可多张），最后 1 张传背景环境图；只传衣服也可以</span></div>
+    <div class="mt"><input type="file" id="tyGarment" accept="image/*" multiple style="font-size:13px"></div>
+    <div class="mt" id="tyGarmentList"></div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--sub);margin-top:8px">
+      <input type="checkbox" id="tyBgLast" checked> 最后一张是背景图
+    </label>
+    <div class="mt"><textarea id="tyExtraPrompt" rows="2" placeholder="补充要求（可选）：例如 换成夜景街头氛围"></textarea></div>
     <div class="row" style="margin-top:8px;display:flex;gap:8px;align-items:center">
       <button type="button" class="btn-pri" id="tyGo">生成换装图</button>
       <span id="tyProg" style="font-size:13px;color:var(--sub)"></span>
@@ -1767,11 +1770,30 @@ $("tyPhoto").onchange = () => {
   $("tyPhotoPrevWrap").classList.remove("hidden");
 };
 
+let tyGarments = [];
+
+function renderTyGarments() {
+  const bgLast = $("tyBgLast").checked && tyGarments.length > 1;
+  $("tyGarmentList").innerHTML = tyGarments.map((f, i) => {
+    const isBg = bgLast && i === tyGarments.length - 1;
+    const label = isBg ? "背景" : ("衣服 " + (i + 1));
+    return `<span style="display:inline-block;position:relative;margin:0 8px 8px 0;vertical-align:top">
+      <img src="${URL.createObjectURL(f)}" style="width:64px;height:64px;object-fit:cover;border-radius:8px" alt="">
+      <span style="position:absolute;left:0;bottom:0;font-size:11px;color:#fff;background:rgba(0,0,0,.6);border-radius:0 6px 0 8px;padding:1px 6px">${label}</span>
+      <button type="button" data-ty-gdel="${i}" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:12px;line-height:1;cursor:pointer">×</button>
+    </span>`;
+  }).join("");
+  document.querySelectorAll("[data-ty-gdel]").forEach(b => {
+    b.onclick = () => { tyGarments.splice(+b.dataset.tyGdel, 1); renderTyGarments(); };
+  });
+}
+
+$("tyBgLast").onchange = renderTyGarments;
+
 $("tyGarment").onchange = () => {
-  const f = $("tyGarment").files[0];
-  if (!f) return;
-  $("tyGarmentPrev").src = URL.createObjectURL(f);
-  $("tyGarmentPrevWrap").classList.remove("hidden");
+  for (const f of $("tyGarment").files) tyGarments.push(f);
+  $("tyGarment").value = "";
+  renderTyGarments();
 };
 
 function showTyResult(rec) {
@@ -1882,17 +1904,19 @@ $("tyModelGo").onclick = async () => {
 };
 
 $("tyGo").onclick = async () => {
-  const garment = $("tyGarment").files[0];
   $("tyErr").classList.add("hidden");
   if (!tyModelId) return showTyErr("请先在上面准备好模特图");
-  if (!garment) return showTyErr("请先上传衣服图片");
+  if (!tyGarments.length) return showTyErr("请先上传衣服图片");
+  if ($("tyBgLast").checked && tyGarments.length < 2)
+    return showTyErr("勾了“最后一张是背景图”，请至少传 2 张：前面衣服，最后 1 张背景");
   $("tyGo").disabled = true;
   $("tyProg").textContent = "正在换装…";
   let tid;
   try {
     const fd = new FormData();
     fd.append("model_id", tyModelId);
-    fd.append("garment", garment);
+    for (const g of tyGarments) fd.append("garment", g);
+    fd.append("background_last", $("tyBgLast").checked ? "1" : "0");
     fd.append("prompt", $("tyExtraPrompt").value.trim());
     const r = await fetch("/api/tryon/generate", {method: "POST", body: fd});
     const j = await readJson(r);

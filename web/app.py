@@ -441,22 +441,57 @@ def run_ty_model_job(jid, photo_path, prompt):
                record_id=rid)
 
 
-def run_ty_tryon_job(jid, model_path, garment_path, extra_prompt):
-    """换装：Seedream 多图融合，图 1 模特 + 图 2 衣服 → 穿上身的图。"""
+def _tryon_prompt(n_garments, has_background, extra_prompt):
+    """换装提示词：图 1 模特，图 2..N 衣服，最后一张（有背景时）是
+    背景环境。单件衣服且不换背景时保持原来的写法。"""
+    g_end = 1 + n_garments
+    if n_garments == 1 and not has_background:
+        p = ("图 1 是模特，图 2 是一件衣服。让图 1 的模特穿上图 2 的衣服，"
+             "保持模特的脸、身材、姿势和背景完全不变，衣服按原样合身穿好，"
+             "真实自然，专业电商摄影棚质感")
+    elif has_background:
+        if n_garments == 1:
+            p = ("图 1 是模特，图 2 是一件衣服，图 3 是背景环境。让图 1 "
+                 "的模特穿上图 2 的衣服，保持模特的脸、身材、姿势不变，"
+                 "背景和环境换成图 3 的场景，人物和背景光影协调，"
+                 "真实自然")
+        else:
+            p = (f"图 1 是模特，图 2 至图 {g_end} 是衣服单品，"
+                 f"图 {g_end + 1} 是背景环境。让图 1 的模特穿上图 2 至图 "
+                 f"{g_end} 的衣服（按图中内容穿戴），保持模特的脸、身材、"
+                 f"姿势不变，背景和环境换成图 {g_end + 1} 的场景，人物和"
+                 "背景光影协调，真实自然")
+    else:
+        p = (f"图 1 是模特，图 2 至图 {g_end} 是衣服单品。让图 1 的"
+             f"模特穿上图 2 至图 {g_end} 的衣服（按图中内容穿戴），"
+             "保持模特的脸、身材、姿势和背景完全不变，衣服按原样"
+             "合身穿好，真实自然，专业电商摄影棚质感")
+    if extra_prompt:
+        p += "。" + extra_prompt
+    return p
+
+
+def run_ty_tryon_job(jid, model_path, garment_paths, background_path,
+                     extra_prompt):
+    """换装：Seedream 多图融合，图 1 模特 + 衣服单品（可多张）+ 可选的
+    背景环境图 → 穿上身的图。"""
     set_ty_job(jid, status="running", progress=10, message="正在换装…")
     rid = uuid.uuid4().hex[:12]
     rec_dir = os.path.join(TRYON_DIR, rid)
     os.makedirs(rec_dir, exist_ok=True)
     try:
         shutil.copyfile(model_path, os.path.join(rec_dir, "model.jpg"))
-        shutil.copyfile(garment_path,
-                        os.path.join(rec_dir, "garment.jpg"))
-        p = ("图 1 是模特，图 2 是一件衣服。让图 1 的模特穿上图 2 的衣服，"
-             "保持模特的脸、身材、姿势和背景完全不变，衣服按原样合身穿好，"
-             "真实自然，专业电商摄影棚质感")
-        if extra_prompt:
-            p += "。" + extra_prompt
-        img_bytes = seedream_generate(p, [model_path, garment_path])
+        for i, gp in enumerate(garment_paths, 1):
+            shutil.copyfile(gp, os.path.join(
+                rec_dir, f"garment_{i}.jpg"))
+        refs = [model_path] + list(garment_paths)
+        if background_path:
+            shutil.copyfile(background_path,
+                            os.path.join(rec_dir, "background.jpg"))
+            refs.append(background_path)
+        p = _tryon_prompt(len(garment_paths), bool(background_path),
+                          extra_prompt)
+        img_bytes = seedream_generate(p, refs)
         with open(os.path.join(rec_dir, "result.jpg"), "wb") as f:
             f.write(img_bytes)
     except Exception as e:
@@ -1108,7 +1143,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "任务不存在"}, 404)
             return self.send_json(job)
         m = re.match(r"^/api/tryon/file/([0-9a-f]+)/"
-                     r"(model|garment|result)\.jpg$", path)
+                     r"(model|garment(?:_\d+)?|background|result)\.jpg$",
+                     path)
         if m:
             p = os.path.join(TRYON_DIR, m.group(1), m.group(2) + ".jpg")
             if os.path.exists(p):
@@ -1551,36 +1587,70 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": f"上传解析失败：{e}"}, 400)
             model_id = (fields.get("model_id") or "").strip()
             extra = (fields.get("prompt") or "").strip()
-            garment = next((x for x in files if x[0] == "garment"), None)
+            background_last = (fields.get("background_last")
+                               or "1").strip() not in ("0", "false", "")
+            garments = [x for x in files if x[0] == "garment"]
             if not model_id:
                 return self.send_json({"error": "请先准备好模特图"}, 400)
-            if not garment:
+            if not garments:
                 return self.send_json({"error": "请先上传衣服图片"}, 400)
+            if background_last and len(garments) < 2:
+                return self.send_json(
+                    {"error": "要换背景请至少传 2 张图：前面是衣服，"
+                              "最后 1 张是背景；只传衣服就把“最后一张"
+                              "是背景”关掉"}, 400)
+            # Seedream 单次最多 14 张参考图：1 张模特 + 衣服 + 1 张背景。
+            max_garments = 12 if background_last else 13
+            if len(garments) > max_garments + (1 if background_last else 0):
+                return self.send_json(
+                    {"error": f"一次最多传 {max_garments} 件衣服"
+                              "（加 1 张背景）"}, 400)
             model_path = os.path.join(TRYON_DIR, model_id, "model.jpg")
             if not os.path.exists(model_path):
                 return self.send_json({"error": "模特图找不到了，重新生成一次"},
                                       400)
-            _, garment_name, garment_data = garment
-            garment_ext = os.path.splitext(garment_name)[1].lower()
-            if garment_ext not in (".jpg", ".jpeg", ".png", ".webp"):
-                return self.send_json(
-                    {"error": "衣服图片只支持 jpg/png/webp"}, 400)
             jid = uuid.uuid4().hex[:12]
             workdir = os.path.join(TRYON_DIR, jid, "work")
             os.makedirs(workdir, exist_ok=True)
-            garment_path = os.path.join(workdir,
-                                        "garment" + garment_ext)
-            with open(garment_path, "wb") as fh:
-                fh.write(garment_data)
-            garment_path = _downscale_image(garment_path)
-            if os.path.getsize(garment_path) > 30 * 1024 * 1024:
-                return self.send_json(
-                    {"error": "衣服图片超过 30MB（Seedream 单张上限），"
-                              "换张小一点的图再试"}, 400)
+            garment_paths = []
+            background_path = None
+            items = list(garments)
+            if background_last:
+                background_path = items.pop()
+            for i, (_, g_name, g_data) in enumerate(items, 1):
+                g_ext = os.path.splitext(g_name)[1].lower()
+                if g_ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    return self.send_json(
+                        {"error": "衣服图片只支持 jpg/png/webp"}, 400)
+                gp = os.path.join(workdir, f"garment_{i}" + g_ext)
+                with open(gp, "wb") as fh:
+                    fh.write(g_data)
+                gp = _downscale_image(gp)
+                if os.path.getsize(gp) > 30 * 1024 * 1024:
+                    return self.send_json(
+                        {"error": f"第 {i} 张衣服图片超过 30MB（Seedream "
+                                  "单张上限），换张小一点的图再试"}, 400)
+                garment_paths.append(gp)
+            if background_path:
+                _, bg_name, bg_data = background_path
+                bg_ext = os.path.splitext(bg_name)[1].lower()
+                if bg_ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    return self.send_json(
+                        {"error": "背景图片只支持 jpg/png/webp"}, 400)
+                bp = os.path.join(workdir, "background" + bg_ext)
+                with open(bp, "wb") as fh:
+                    fh.write(bg_data)
+                bp = _downscale_image(bp)
+                if os.path.getsize(bp) > 30 * 1024 * 1024:
+                    return self.send_json(
+                        {"error": "背景图片超过 30MB（Seedream 单张上限），"
+                                  "换张小一点的图再试"}, 400)
+                background_path = bp
             set_ty_job(jid, status="queued", progress=0,
                        message="排队中…", created=time.time())
             threading.Thread(target=run_ty_tryon_job,
-                             args=(jid, model_path, garment_path, extra),
+                             args=(jid, model_path, garment_paths,
+                                   background_path, extra),
                              daemon=True).start()
             return self.send_json({"id": jid})
         if path == "/api/tryon/delete":
