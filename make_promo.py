@@ -519,14 +519,17 @@ def viggle_download(render_id, out_path):
 # ---------- AI 换装（豆包 Seedream 4.0，走火山方舟图片接口） ----------
 # 依据：火山方舟官方图片生成 API（2026-12-09 核对）——POST
 # /api/v3/images/generations，model 直接填模型名
-# doubao-seedream-4-0-250828（不用建推理接入点），image 字段传参考图
+# doubao-seedream-4-0-20260415（不用建推理接入点），image 字段传参考图
 # （URL 或 base64 data URL，最多 14 张），一次调用同步返回。文生图、
 # 参考图生图、多图融合（模特图 + 衣服图 → 换装图）都走这一个接口。
-# 认证用方舟 API Key，和豆包对话同一个 key（config.json 里
+# 注意版本：旧的 doubao-seedream-4-0-250828 在方舟模型列表里已标
+# “即将下线”，控制台里 4.0 系列的主线是 20260415——2026-12-09
+# 用户明明开了 4.0 却还报“没开通”，就是代码调的 250828 和他开通
+# 的版本对不上。认证用方舟 API Key，和豆包对话同一个 key（config.json 里
 # doubao_api_key）。response_format 用 b64_json 直接拿图，不依赖 24
 # 小时有效的外链；watermark=false 不加“AI 生成”水印。海外版标价约
 # $0.03/张，国内以方舟控制台为准。失败不收费（按方舟计费规则）。
-SEEDREAM_MODEL = "doubao-seedream-4-0-250828"
+SEEDREAM_MODEL = "doubao-seedream-4-0-20260415"
 SEEDREAM_TIMEOUT = 180
 
 
@@ -574,11 +577,18 @@ def seedream_generate(prompt, image_paths=None):
         raise RuntimeError(f"Seedream 调用失败（网络）：{e}")
     if r.status_code == 401:
         raise RuntimeError("方舟 key 不对（401）：检查 config.json 里的 "
-                           "doubao_api_key 是否复制完整")
+                           "doubao_api_key 是否复制完整。方舟原话："
+                           + r.text[:200])
     if r.status_code in (403, 404):
-        raise RuntimeError("Seedream 模型还没开通：去火山方舟控制台的"
-                           "开通管理里找到 doubao-seedream-4-0-250828"
-                           "点开通，再试一次")
+        raise RuntimeError("Seedream 模型还没开通或版本对不上"
+                           f"（{r.status_code}）：去火山方舟控制台的"
+                           "开通管理里确认开的是 Doubao-Seedream-4.0 "
+                           "20260415 这个版本（旧的 250828 正在下线），"
+                           "再试一次。方舟原话：" + r.text[:200])
+    if r.status_code == 429:
+        raise RuntimeError("Seedream 免费额度用完了（429）：去火山方舟"
+                           "控制台开通管理里开通/充值后再试。方舟原话："
+                           + r.text[:200])
     if r.status_code != 200:
         raise RuntimeError(f"Seedream 调用失败（{r.status_code}）："
                            + r.text[:300])
