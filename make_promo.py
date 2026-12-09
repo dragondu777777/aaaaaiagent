@@ -34,6 +34,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
+import uuid
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 W, H = 720, 1280
@@ -400,6 +401,119 @@ def _doubao_json(text):
         if i >= 0 and j > i:
             t = t[i:j + 1]
     return json.loads(t)
+
+
+# ---------- 动作复刻（Viggle Video Remix） ----------
+# 依据：Viggle 官方 API 文档（2026-12-09 核对）——一张人物照片 + 一段
+# 动作视频，生成那个人做同样动作的 MP4。接口 POST /v1/renders
+#（multipart，image + motion_video），GET /v1/videos/{render_id} 轮询
+# 状态（queued/processing/ready/failed/cancelled），成品 GET
+# /v1/renders/{render_id}/download（302 跳转），Viggle 只保留 24 小时，
+# 拿到就存本地。计费：每角色每成品秒 $0.01（10 秒约 $0.10），余额不足
+# 报 402，失败/取消全额退款。配置在 config.json 里配（viggle_api_key），
+# 或设环境变量 VIGGLE_API_KEY；绝不进仓库。注意：这是云端生成，本地
+# 电脑跑不了；人物照片用全身照效果最好，脸和身体都要拍进去。
+VIGGLE_BASE = "https://apis.viggle.ai"
+VIGGLE_TIMEOUT = 60
+
+
+def load_viggle():
+    """Viggle 配置：api_key。没配返回 ""。"""
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    return (os.environ.get("VIGGLE_API_KEY")
+            or cfg.get("viggle_api_key") or "").strip()
+
+
+def viggle_remix_submit(photo_path, motion_path):
+    """提交一次动作复刻：人物照片 + 动作视频 → render_id（render_ 开头）。
+    余额不足时 Viggle 报 402，这里转成中文提示。"""
+    import requests
+    key = load_viggle()
+    if not key:
+        raise RuntimeError(
+            "还没配 Viggle：去 viggle.ai 注册、创建 API Key，填进 "
+            "config.json（viggle_api_key），重启服务就能用")
+    headers = {"Authorization": f"Bearer {key}",
+               "Idempotency-Key": uuid.uuid4().hex}
+    try:
+        with open(photo_path, "rb") as pf, \
+                open(motion_path, "rb") as mf:
+            files = {"image": (os.path.basename(photo_path), pf,
+                               "image/jpeg"),
+                     "motion_video": (os.path.basename(motion_path), mf,
+                                      "video/mp4")}
+            r = requests.post(VIGGLE_BASE + "/v1/renders",
+                              headers=headers, files=files,
+                              timeout=VIGGLE_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"Viggle 提交失败（网络）：{e}")
+    if r.status_code == 402:
+        raise RuntimeError("Viggle 余额不足：去 viggle.ai 充值后再试，"
+                           "失败的这次不扣费")
+    if r.status_code == 401:
+        raise RuntimeError("Viggle key 不对：检查 config.json 里的 "
+                           "viggle_api_key 是否填错")
+    if r.status_code != 200:
+        raise RuntimeError(f"Viggle 提交失败（{r.status_code}）："
+                           + r.text[:200])
+    try:
+        data = r.json()
+    except Exception:
+        raise RuntimeError("Viggle 提交返回解析失败")
+    rid = data.get("id") or data.get("render_id") or ""
+    if not rid:
+        raise RuntimeError("Viggle 提交失败：没拿到 render_id")
+    return rid
+
+
+def viggle_status(render_id):
+    """查一次渲染状态：返回 (status, progress, stage, video_url, error)。
+    status: queued/processing/ready/failed/cancelled。"""
+    import requests
+    key = load_viggle()
+    if not key:
+        raise RuntimeError("还没配 Viggle key")
+    try:
+        r = requests.get(VIGGLE_BASE + f"/v1/videos/{render_id}",
+                         headers={"Authorization": f"Bearer {key}"},
+                         timeout=VIGGLE_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"Viggle 查询失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError(f"Viggle 查询失败（{r.status_code}）："
+                           + r.text[:200])
+    d = r.json()
+    return (d.get("status") or "", int(d.get("progress") or 0),
+            d.get("stage") or "", d.get("video_url") or "",
+            d.get("error") or "")
+
+
+def viggle_download(render_id, out_path):
+    """下载成品 MP4（走 302 跳转）。拿到就存本地，Viggle 只保留 24 小时。"""
+    import requests
+    key = load_viggle()
+    if not key:
+        raise RuntimeError("还没配 Viggle key")
+    try:
+        r = requests.get(VIGGLE_BASE + f"/v1/renders/{render_id}/download",
+                         headers={"Authorization": f"Bearer {key}"},
+                         timeout=300, stream=True)
+    except Exception as e:
+        raise RuntimeError(f"Viggle 下载失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError(f"Viggle 下载失败（{r.status_code}）")
+    with open(out_path, "wb") as f:
+        for chunk in r.iter_content(chunk_size=1 << 20):
+            if chunk:
+                f.write(chunk)
+    return out_path
 
 
 def asr_transcribe(wav_path):

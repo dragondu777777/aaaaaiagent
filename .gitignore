@@ -18,3 +18,5 @@ web/cert.pem
 web/key.pem
 web/cert_ip.txt
 cookies.txt
+web/remix/
+web/remix.json

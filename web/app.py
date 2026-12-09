@@ -51,6 +51,8 @@ try:
     from make_promo import cosyvoice_delete_voice
     from make_promo import load_doubao, decompose_douyin, extract_douyin_link
     from make_promo import decompose_local_video
+    from make_promo import load_viggle, viggle_remix_submit
+    from make_promo import viggle_status, viggle_download
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -84,6 +86,18 @@ except Exception:  # noqa
 
     def extract_douyin_link(text):  # noqa
         return ""
+
+    def load_viggle():  # noqa
+        return ""
+
+    def viggle_remix_submit(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法复刻动作")
+
+    def viggle_status(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法查询复刻")
+
+    def viggle_download(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法下载复刻")
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
 
 
@@ -199,6 +213,100 @@ def _finish_tk_job(tid, rec, workdir):
     items.insert(0, rec)
     save_tongkuan_store(items[:50])
     set_tk_job(tid, status="done", progress=100, message="拆解完成",
+               record_id=rid)
+
+
+# ---------- 动作复刻：Viggle 渲染任务与成品记录 ----------
+REMIX_DIR = os.path.join(BASE, "remix")
+REMIX_STORE = os.path.join(BASE, "remix.json")
+rm_jobs = {}
+rm_jobs_lock = threading.Lock()
+REMIX_POLL_SECONDS = 5
+REMIX_TIMEOUT_SECONDS = 12 * 60
+
+
+def set_rm_job(jid, **kw):
+    with rm_jobs_lock:
+        rm_jobs.setdefault(jid, {}).update(kw)
+        return dict(rm_jobs[jid])
+
+
+def get_rm_job(jid):
+    with rm_jobs_lock:
+        return dict(rm_jobs[jid]) if jid in rm_jobs else None
+
+
+def load_remix_store():
+    try:
+        with open(REMIX_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_remix_store(items):
+    _atomic_write_json(REMIX_STORE, {"items": items})
+
+
+def run_remix_job(jid, photo_path, motion_path, duration, cost_usd):
+    """动作复刻在后台线程跑：提交 Viggle → 轮询 → 下载成品 → 存记录。
+    Viggle 成品只保留 24 小时，下载到本地才算完；上传的原图/原视频
+    用完即删，只留成品。"""
+    set_rm_job(jid, status="running", progress=5,
+               message="正在提交给 Viggle…")
+    try:
+        render_id = viggle_remix_submit(photo_path, motion_path)
+    except Exception as e:
+        log_traceback("remix")
+        set_rm_job(jid, status="error", progress=0,
+                   message=f"复刻失败：{e}")
+        return
+    set_rm_job(jid, status="running", progress=10,
+               message="已提交，正在生成（云端渲染，约 1-3 分钟）…",
+               render_id=render_id)
+    deadline = time.time() + REMIX_TIMEOUT_SECONDS
+    try:
+        while True:
+            status, progress, stage, _url, err = viggle_status(render_id)
+            if status == "ready":
+                break
+            if status in ("failed", "cancelled"):
+                raise RuntimeError(err or "Viggle 渲染失败，已退款")
+            if time.time() > deadline:
+                raise RuntimeError("生成超时（超过 12 分钟），请重试一次")
+            stage_cn = {"analyzing": "正在分析动作",
+                        "rendering": "正在生成",
+                        "finishing": "正在收尾"}.get(stage, "正在生成")
+            set_rm_job(jid, status="running",
+                       progress=10 + int(progress * 0.85),
+                       message=f"{stage_cn}…{progress}%")
+            time.sleep(REMIX_POLL_SECONDS)
+    except Exception as e:
+        log_traceback("remix")
+        set_rm_job(jid, status="error", progress=0,
+                   message=f"复刻失败：{e}")
+        return
+    rid = uuid.uuid4().hex[:12]
+    rec_dir = os.path.join(REMIX_DIR, rid)
+    os.makedirs(rec_dir, exist_ok=True)
+    out_path = os.path.join(rec_dir, "video.mp4")
+    try:
+        viggle_download(render_id, out_path)
+    except Exception as e:
+        log_traceback("remix")
+        set_rm_job(jid, status="error", progress=0,
+                   message=f"复刻失败：{e}")
+        return
+    shutil.rmtree(os.path.join(REMIX_DIR, jid), ignore_errors=True)
+    rec = {"id": rid, "render_id": render_id, "video": "video.mp4",
+           "duration": round(duration, 1), "cost_usd": cost_usd,
+           "created": int(time.time())}
+    items = load_remix_store()
+    items.insert(0, rec)
+    save_remix_store(items[:50])
+    set_rm_job(jid, status="done", progress=100, message="复刻完成",
                record_id=rid)
 
 RUN_LOG = os.path.join(BASE, "run.log")
@@ -407,6 +515,20 @@ def _ffprobe():
     if os.path.exists(p):
         return p
     return shutil.which("ffprobe") or ""
+
+
+def _probe_seconds(path):
+    """探视频时长（秒），失败返回 0。"""
+    try:
+        fp = _ffprobe()
+        if not fp:
+            return 0.0
+        r = subprocess.run([fp, "-v", "quiet", "-show_entries",
+                            "format=duration", "-of", "csv=p=0", path],
+                           capture_output=True, text=True, timeout=15)
+        return float((r.stdout or "0").strip() or 0)
+    except Exception:  # noqa
+        return 0.0
 
 
 def _preview_ok(path):
@@ -757,9 +879,23 @@ class Handler(BaseHTTPRequestHandler):
                                    "cosy_voice_styles": COSY_VOICE_STYLES,
                                    "cosy_configured": bool(key and ws),
                                    "doubao_configured": bool(dk and dep),
+                                   "viggle_configured": bool(load_viggle()),
                                    "bgm_styles": BGM_STYLES})
         if path == "/api/tongkuan/list":
             return self.send_json({"items": load_tongkuan_store()})
+        if path == "/api/remix/list":
+            return self.send_json({"items": load_remix_store()})
+        m = re.match(r"^/api/remix/status/([0-9a-f]+)$", path)
+        if m:
+            job = get_rm_job(m.group(1))
+            if not job:
+                return self.send_json({"error": "任务不存在"}, 404)
+            return self.send_json(job)
+        m = re.match(r"^/api/remix/file/([0-9a-f]+)/video\.mp4$", path)
+        if m:
+            p = os.path.join(REMIX_DIR, m.group(1), "video.mp4")
+            if os.path.exists(p):
+                return self.send_file(p, "video/mp4")
         m = re.match(r"^/api/tongkuan/status/([0-9a-f]+)$", path)
         if m:
             job = get_tk_job(m.group(1))
@@ -1057,6 +1193,77 @@ class Handler(BaseHTTPRequestHandler):
                                    (prof or {}).get("industry", "餐饮")),
                              daemon=True).start()
             return self.send_json({"id": tid})
+        if path == "/api/remix/generate":
+            if not load_viggle():
+                return self.send_json(
+                    {"error": "还没配 Viggle：去 viggle.ai 注册、创建 API "
+                              "Key，再填进电脑上 promo-video 文件夹里的 "
+                              "config.json（viggle_api_key），重启服务就能用"},
+                    400)
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            photo = next((x for x in files if x[0] == "photo"), None)
+            motion = next((x for x in files if x[0] == "motion"), None)
+            if not photo:
+                return self.send_json(
+                    {"error": "请先上传人物照片（模特穿着衣服的全身照）"},
+                    400)
+            if not motion:
+                return self.send_json({"error": "请先上传动作视频"}, 400)
+            _, photo_name, photo_data = photo
+            _, motion_name, motion_data = motion
+            photo_ext = os.path.splitext(photo_name)[1].lower()
+            motion_ext = os.path.splitext(motion_name)[1].lower()
+            if photo_ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                return self.send_json(
+                    {"error": "人物照片只支持 jpg/png/webp"}, 400)
+            if motion_ext not in (".mp4", ".mov", ".webm", ".mkv", ".avi"):
+                return self.send_json(
+                    {"error": "动作视频只支持 mp4/mov/webm/mkv/avi"}, 400)
+            if len(photo_data) > 20 * 1024 * 1024:
+                return self.send_json({"error": "人物照片超过 20MB"}, 400)
+            if len(motion_data) > 100 * 1024 * 1024:
+                return self.send_json({"error": "动作视频超过 100MB"}, 400)
+            jid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(REMIX_DIR, jid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            photo_path = os.path.join(workdir, "photo" + photo_ext)
+            motion_path = os.path.join(workdir, "motion" + motion_ext)
+            with open(photo_path, "wb") as fh:
+                fh.write(photo_data)
+            with open(motion_path, "wb") as fh:
+                fh.write(motion_data)
+            duration = _probe_seconds(motion_path)
+            cost_usd = round(max(duration, 0.5) * 0.01, 2)
+            set_rm_job(jid, status="queued", progress=0,
+                       message="排队中…", created=time.time())
+            threading.Thread(target=run_remix_job,
+                             args=(jid, photo_path, motion_path,
+                                   duration, cost_usd),
+                             daemon=True).start()
+            return self.send_json({"id": jid, "estimated_usd": cost_usd,
+                                   "duration": round(duration, 1)})
+        if path == "/api/remix/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            rid = str(data.get("id") or "")
+            items = [x for x in load_remix_store()
+                     if str(x.get("id")) != rid]
+            save_remix_store(items)
+            shutil.rmtree(os.path.join(REMIX_DIR, rid),
+                          ignore_errors=True)
+            return self.send_json({"ok": True})
         if path != "/api/generate":
             return self.send_json({"error": "not found"}, 404)
         body = self.read_body()
