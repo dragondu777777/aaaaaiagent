@@ -931,6 +931,8 @@
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">上传商品图</span>
       <span class="hint">1 张，拍得越清楚效果越好</span></div>
+    <div class="mt"><div class="lbl">生成引擎</div>
+      <div class="seg" id="vgProviderSeg"></div></div>
     <div class="mt"><input type="file" id="vgFile" accept="image/*" style="font-size:13px"></div>
     <div class="mt" id="vgPreview"></div>
     <div class="mt"><div class="lbl">运镜效果</div>
@@ -941,10 +943,7 @@
         <button type="button" data-v="ambient">氛围动态</button>
       </div></div>
     <div class="mt"><div class="lbl">时长</div>
-      <div class="seg" id="vgDurSeg">
-        <button type="button" data-v="5" class="on">5 秒</button>
-        <button type="button" data-v="10">10 秒（费用翻倍）</button>
-      </div></div>
+      <div class="seg" id="vgDurSeg"></div></div>
     <div class="mt"><div class="lbl">清晰度</div>
       <div class="seg" id="vgResSeg"></div></div>
     <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
@@ -952,8 +951,9 @@
       <span id="vgProg" style="font-size:13px;color:var(--sub)"></span>
     </div>
     <div class="err hidden" id="vgErr"></div>
-    <div class="hint hidden" id="vgNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px">图生视频还没法用：去方舟控制台开通管理里开 Doubao-Seedance-2.0-mini（和豆包同一个 key）</div>
-    <div style="font-size:12.5px;color:var(--faint);margin-top:6px">Seedance 生成，无声（音乐本地加）；商品可能轻微变形，视频里不带文字</div>
+    <div class="hint hidden" id="vgNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px"></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:6px" id="vgCostLine"></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:6px">无声（音乐本地加）；商品可能轻微变形，视频里不带文字；视频比例跟随原图，竖着拍就是竖版</div>
   </div>
   <div class="card hidden" id="vgResult">
     <div class="step"><span class="n">✓</span><span class="t">视频完成</span></div>
@@ -2366,9 +2366,15 @@ $("poRetry").onclick = () => { poMode = "ai"; submitPoster(); };
 let vgFile = null;
 let vgMotion = "push";
 let vgDur = 5;
-let vgRes = "720p";
+let vgRes = "720P";
+let vgProvider = "wan";
+let vgProviders = null;
 const VG_MOTION_NAMES = {"push": "缓慢推近", "orbit": "环绕展示",
   "closeup": "细节特写", "ambient": "氛围动态"};
+const VG_PROVIDER_LABELS = {"wan": "通义万相", "seedance": "Seedance"};
+const VG_NOKEY_TEXT = {
+  "wan": "图生视频还没法用：去阿里云百炼控制台取 API Key，填进 config.json 的 dashscope_api_key（和 CosyVoice 同一组）",
+  "seedance": "图生视频还没法用：去方舟控制台开通管理里开 Doubao-Seedance-2.0-mini（和豆包同一个 key）"};
 
 function showVgErr(msg) {
   const el = $("vgErr");
@@ -2376,18 +2382,54 @@ function showVgErr(msg) {
   el.classList.remove("hidden");
 }
 
-const VG_RES_PRICES = {"720p": "约 ¥2.5/5 秒", "480p": "约 ¥1/5 秒",
-  "1080p": "约 ¥12/5 秒"};
+function vgProviderInfo() {
+  return (vgProviders && vgProviders[vgProvider]) || null;
+}
+
+function renderVgProvider() {
+  const seg = $("vgProviderSeg");
+  seg.innerHTML = "";
+  ["wan", "seedance"].forEach(p => {
+    const info = vgProviders && vgProviders[p];
+    if (!info) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.v = p;
+    b.textContent = info.label;
+    b.classList.toggle("on", p === vgProvider);
+    b.onclick = () => {
+      vgProvider = p;
+      renderVgProvider();
+      applyVgProvider();
+    };
+    seg.appendChild(b);
+  });
+  if (!seg.querySelector(".on")) {
+    const first = seg.querySelector("button");
+    if (first) { first.classList.add("on"); vgProvider = first.dataset.v; }
+  }
+}
+
+function applyVgProvider() {
+  const info = vgProviderInfo();
+  if (!info) return;
+  renderVgRes(info.resolutions || ["720P"]);
+  renderVgDur(info.durations || [5]);
+  $("vgCostLine").textContent = info.note || "";
+  $("vgNoKey").textContent = VG_NOKEY_TEXT[vgProvider] || "";
+  $("vgNoKey").classList.toggle("hidden", !!info.configured);
+}
 
 function renderVgRes(list) {
   const seg = $("vgResSeg");
-  const items = (list && list.length) ? list : ["720p", "480p"];
+  const items = (list && list.length) ? list : ["720P"];
+  if (!items.includes(vgRes)) vgRes = items[0];
   seg.innerHTML = "";
   items.forEach(r => {
     const b = document.createElement("button");
     b.type = "button";
     b.dataset.v = r;
-    b.textContent = r + " · " + (VG_RES_PRICES[r] || "");
+    b.textContent = r;
     b.classList.toggle("on", r === vgRes);
     b.onclick = () => {
       vgRes = r;
@@ -2396,18 +2438,35 @@ function renderVgRes(list) {
     };
     seg.appendChild(b);
   });
-  if (!seg.querySelector(".on")) {
-    const first = seg.querySelector("button");
-    if (first) { first.classList.add("on"); vgRes = first.dataset.v; }
-  }
+}
+
+function renderVgDur(list) {
+  const seg = $("vgDurSeg");
+  const items = (list && list.length) ? list : [5];
+  if (!items.includes(vgDur)) vgDur = items[0];
+  seg.innerHTML = "";
+  items.forEach(d => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.v = String(d);
+    b.textContent = d + " 秒" + ((items.length > 1 && d > items[0]) ? "（费用翻倍）" : "");
+    b.classList.toggle("on", d === vgDur);
+    b.onclick = () => {
+      vgDur = d;
+      document.querySelectorAll("#vgDurSeg button").forEach(x =>
+        x.classList.toggle("on", x === b));
+    };
+    seg.appendChild(b);
+  });
 }
 
 async function updateVgKeyHint() {
   try {
     const j = await fetchJson("/api/options");
-    $("vgNoKey").classList.toggle("hidden", !!j.seedance_configured);
-    renderVgRes(j.videogen_resolutions);
-  } catch (e) { /* key 状态拿不到不影响页面 */ renderVgRes(null); }
+    vgProviders = j.videogen_providers || null;
+    renderVgProvider();
+    applyVgProvider();
+  } catch (e) { /* key 状态拿不到不影响页面 */ renderVgProvider(); applyVgProvider(); }
 }
 
 $("vgFile").onchange = () => {
@@ -2424,18 +2483,11 @@ document.querySelectorAll("#vgMotionSeg button").forEach(b => {
       x.classList.toggle("on", x === b));
   };
 });
-document.querySelectorAll("#vgDurSeg button").forEach(b => {
-  b.onclick = () => {
-    vgDur = parseInt(b.dataset.v, 10) || 5;
-    document.querySelectorAll("#vgDurSeg button").forEach(x =>
-      x.classList.toggle("on", x === b));
-  };
-});
 
 function showVgResult(rec) {
   $("vgResult").classList.remove("hidden");
   $("vgVideo").src = "/api/videogen/file/" + rec.id + "/video.mp4";
-  $("vgMeta").textContent = `${VG_MOTION_NAMES[rec.motion] || rec.motion || ""} · ${rec.duration || 0} 秒 · ${rec.resolution || ""}`;
+  $("vgMeta").textContent = `${VG_PROVIDER_LABELS[rec.provider] || ""} · ${VG_MOTION_NAMES[rec.motion] || rec.motion || ""} · ${rec.duration || 0} 秒 · ${rec.resolution || ""}`;
   $("vgDownload").href = "/api/videogen/file/" + rec.id + "/video.mp4";
   $("vgResult").scrollIntoView({behavior: "smooth", block: "start"});
 }
@@ -2448,7 +2500,7 @@ async function loadVgHistory() {
       <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
         <video src="/api/videogen/file/${r.id}/video.mp4" preload="metadata" style="width:40px;height:70px;object-fit:cover;border-radius:6px;background:#000" muted></video>
         <div style="flex:1;min-width:0">
-          <div style="font-size:13px;font-weight:600">${VG_MOTION_NAMES[r.motion] || "图生视频"} · ${r.duration || 0} 秒 · ${r.resolution || ""}</div>
+          <div style="font-size:13px;font-weight:600">${VG_PROVIDER_LABELS[r.provider] || ""} · ${VG_MOTION_NAMES[r.motion] || "图生视频"} · ${r.duration || 0} 秒 · ${r.resolution || ""}</div>
           <div style="font-size:12px;color:var(--faint)">${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
         </div>
         <button type="button" class="btn-sec" data-vg-open="${r.id}">打开</button>
@@ -2479,6 +2531,7 @@ $("vgGo").onclick = async () => {
   try {
     const fd = new FormData();
     fd.append("image", vgFile);
+    fd.append("provider", vgProvider);
     fd.append("motion", vgMotion);
     fd.append("duration", String(vgDur));
     fd.append("resolution", vgRes);

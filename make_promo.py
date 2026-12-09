@@ -801,6 +801,186 @@ def videogen_prompt(motion, duration):
             "适合抖音发布。")
 
 
+# ---------- 阿里百炼 Wan 图生视频 ----------
+# 依据：阿里云 Model Studio 官方文档《Wan 图像生成视频（首帧）》
+# （2026-12-09 核对）。异步任务：POST video-synthesis 创建任务 →
+# GET /api/v1/tasks/{id} 轮询。首帧图支持 base64 data URL，不用公网地址。
+# 默认模型 wan2.2-i2v-flash（720p、固定 5 秒）；config.json 的 wan_model
+# 可改。开通百炼送 50 秒视频免费额度，先试不花钱；之后按量付费，
+# 失败不计费。Wan 的输出比例跟随原图，所以先把图补成 9:16 竖版
+# （模糊背景填充，商品本身不动）。
+WAN_MODEL_DEFAULT = "wan2.2-i2v-flash"
+WAN_TIMEOUT = 60
+
+
+def load_wan():
+    """Wan 配置：(api_key, workspace_id, model)。
+    复用百炼 key（和 CosyVoice 同一组）；没配 key 返回 (\"\", \"\", 默认模型)。"""
+    key, ws = load_dashscope()
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    model = (os.environ.get("WAN_MODEL")
+             or cfg.get("wan_model") or "").strip()
+    return key, ws, model or WAN_MODEL_DEFAULT
+
+
+def wan_capabilities(model=""):
+    """这个 Wan 模型支持的（清晰度列表，时长列表）。
+    wan2.2-i2v-plus 只有 480P/1080P 且固定 5 秒；flash 与 2.5-preview
+    有 720P，2.5-preview 还能 10 秒；没见过的模型名按 720P/5 秒算。"""
+    m = model or load_wan()[2]
+    if "i2v-plus" in m:
+        return ["1080P", "480P"], [5]
+    if "i2v-preview" in m:
+        return ["720P", "480P", "1080P"], [5, 10]
+    return ["720P", "480P", "1080P"], [5]
+
+
+def _wan_base(ws):
+    if ws:
+        return f"https://{ws}.cn-beijing.maas.aliyuncs.com"
+    return "https://dashscope.aliyuncs.com"
+
+
+def _pad_vertical_9_16(image_path):
+    """把图补成 9:16 竖版（720×1280）：已经是 9:16 的原样返回；
+    否则用模糊背景填充，商品本身完整不动。失败时返回原图。"""
+    try:
+        import subprocess
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height",
+             "-of", "csv=p=0", image_path],
+            capture_output=True, text=True, timeout=30)
+        w, h = (int(x) for x in probe.stdout.strip().split(","))
+        if abs(w / h - 9 / 16) < 0.02:
+            return image_path
+        out_path = image_path + ".pad.jpg"
+        fc = ("[0:v]scale=720:1280:force_original_aspect_ratio=increase,"
+              "crop=720:1280,gblur=sigma=40[bg];"
+              "[0:v]scale=720:1280:force_original_aspect_ratio=decrease[fg];"
+              "[bg][fg]overlay=(W-w)/2:(H-h)/2")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", image_path,
+                        "-filter_complex", fc, "-frames:v", "1",
+                        out_path],
+                       check=True, timeout=120)
+        return out_path
+    except Exception:
+        return image_path
+
+
+def _wan_err(resp):
+    try:
+        data = resp.json()
+        return str(data.get("message") or data.get("code") or resp.text)[:300]
+    except Exception:
+        return resp.text[:300]
+
+
+def wan_submit(image_path, prompt, duration=5, resolution="720P"):
+    """提交 Wan 图生视频任务，返回 task_id。"""
+    import requests
+    key, ws, model = load_wan()
+    if not key:
+        raise RuntimeError("还没配百炼 key：去阿里云百炼控制台取 API Key，"
+                           "填进电脑上 promo-video 文件夹里的 config.json"
+                           "（dashscope_api_key，和 CosyVoice 同一组），"
+                           "重启服务就能用")
+    image_path = _pad_vertical_9_16(image_path)
+    body = {"model": model,
+            "input": {"prompt": prompt,
+                      "img_url": _img_data_url(image_path)},
+            "parameters": {"resolution": resolution,
+                           "duration": duration,
+                           "prompt_extend": False}}
+    try:
+        r = requests.post(
+            _wan_base(ws) + "/api/v1/services/aigc/video-generation"
+                           "/video-synthesis",
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {key}",
+                     "X-DashScope-Async": "enable"},
+            json=body, timeout=WAN_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"Wan 提交失败（网络）：{e}")
+    if r.status_code == 401:
+        raise RuntimeError("百炼 key 不对（401）：检查 config.json 里的 "
+                           "dashscope_api_key 是否复制完整。百炼原话："
+                           + _wan_err(r))
+    if r.status_code in (403, 404):
+        raise RuntimeError("Wan 模型还没开通或模型名对不上"
+                           f"（{r.status_code}）：去阿里云百炼控制台确认"
+                           f"开了 {model}；如果控制台显示的模型名不一样，"
+                           "把它填进 config.json 的 wan_model 再试。"
+                           "百炼原话：" + _wan_err(r))
+    if r.status_code == 429:
+        raise RuntimeError("Wan 免费额度用完了或被限流（429）：去百炼控制台"
+                           "看剩余额度，充值后再试。百炼原话："
+                           + _wan_err(r))
+    if r.status_code != 200:
+        raise RuntimeError(f"Wan 提交失败（{r.status_code}）："
+                           + _wan_err(r))
+    try:
+        return r.json()["output"]["task_id"]
+    except Exception as e:
+        raise RuntimeError(f"Wan 提交返回解析失败：{e}")
+
+
+def wan_status(task_id):
+    """查询 Wan 任务：返回 (status, video_url, error)。
+    status: running/succeeded/failed/cancelled。"""
+    import requests
+    key, ws, _model = load_wan()
+    if not key:
+        raise RuntimeError("还没配百炼 key")
+    try:
+        r = requests.get(_wan_base(ws) + f"/api/v1/tasks/{task_id}",
+                         headers={"Authorization": f"Bearer {key}"},
+                         timeout=WAN_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"Wan 查询失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError(f"Wan 查询失败（{r.status_code}）："
+                           + _wan_err(r))
+    try:
+        data = r.json()
+    except Exception as e:
+        raise RuntimeError(f"Wan 查询返回解析失败：{e}")
+    out = data.get("output") or {}
+    raw = str(out.get("task_status") or "").upper()
+    status = {"PENDING": "running", "RUNNING": "running",
+              "SUCCEEDED": "succeeded", "FAILED": "failed",
+              "CANCELED": "cancelled"}.get(raw, raw.lower() or "running")
+    video_url = out.get("video_url") or ""
+    err = str(out.get("message") or out.get("code") or "")
+    if not err and data.get("code"):
+        err = str(data.get("message") or data.get("code") or "")
+    return status, video_url, err
+
+
+def wan_download(video_url, out_path):
+    """Wan 视频链接 24 小时有效，下载保存到本地。"""
+    import requests
+    try:
+        r = requests.get(video_url, timeout=300, stream=True)
+    except Exception as e:
+        raise RuntimeError(f"Wan 视频下载失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError("Wan 视频下载失败"
+                           f"（{r.status_code}），链接可能过期了，重做一次")
+    with open(out_path, "wb") as f:
+        for chunk in r.iter_content(chunk_size=1 << 20):
+            if chunk:
+                f.write(chunk)
+    return out_path
+
+
 def asr_transcribe(wav_path):
     """DashScope Paraformer 实时语音识别：直接传本地 wav 文件识别。
     依据：官方 Python SDK 文档——recognize_file 针对本地文件识别，

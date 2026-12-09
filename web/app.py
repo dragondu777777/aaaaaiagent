@@ -61,6 +61,8 @@ try:
     from make_promo import seedance_status, seedance_download
     from make_promo import videogen_prompt, VIDEOGEN_MOTIONS
     from make_promo import seedance_resolutions
+    from make_promo import load_wan, wan_capabilities
+    from make_promo import wan_submit, wan_status, wan_download
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -142,6 +144,21 @@ except Exception:  # noqa
 
     def seedance_resolutions(model=""):  # noqa
         return ["720p", "480p"]
+
+    def load_wan():  # noqa
+        return "", "", "wan2.2-i2v-flash"
+
+    def wan_capabilities(model=""):  # noqa
+        return ["720P", "480P", "1080P"], [5]
+
+    def wan_submit(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做图生视频")
+
+    def wan_status(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法查询图生视频")
+
+    def wan_download(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法下载图生视频")
 
     VIDEOGEN_MOTIONS = {}
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
@@ -524,40 +541,53 @@ def save_videogen_store(items):
     _atomic_write_json(VIDEOGEN_STORE, {"items": items})
 
 
-def run_vg_job(jid, image_path, motion, duration, resolution):
-    """图生视频在后台线程跑：提交 Seedance 任务 → 轮询 → 下载保存。"""
+def run_vg_job(jid, image_path, motion, duration, resolution,
+               provider="wan"):
+    """图生视频在后台线程跑：提交任务 → 轮询 → 下载保存。
+    provider: wan（通义万相）或 seedance。"""
+    label = "通义万相" if provider == "wan" else "Seedance"
     set_vg_job(jid, status="running", progress=5,
-               message="正在提交给 Seedance…")
+               message=f"正在提交给{label}…")
     rid = uuid.uuid4().hex[:12]
     rec_dir = os.path.join(VIDEOGEN_DIR, rid)
     os.makedirs(rec_dir, exist_ok=True)
     out_path = os.path.join(rec_dir, "video.mp4")
     try:
         prompt = videogen_prompt(motion, duration)
-        task_id = seedance_submit(image_path, prompt, duration,
-                                  resolution)
+        if provider == "wan":
+            task_id = wan_submit(image_path, prompt, duration,
+                                 resolution)
+        else:
+            task_id = seedance_submit(image_path, prompt, duration,
+                                      resolution)
     except Exception as e:
         log_traceback("videogen")
         shutil.rmtree(rec_dir, ignore_errors=True)
         set_vg_job(jid, status="error", progress=0,
                    message=f"提交失败：{e}")
         return
-    set_vg_job(jid, progress=15, message="Seedance 正在生成…")
+    set_vg_job(jid, progress=15, message=f"{label}正在生成…")
     deadline = time.time() + VIDEOGEN_TIMEOUT_SECONDS
     try:
         while True:
             if time.time() > deadline:
                 raise RuntimeError("生成超时（15 分钟没出结果），重做一次")
-            status, video_url, err = seedance_status(task_id)
+            if provider == "wan":
+                status, video_url, err = wan_status(task_id)
+            else:
+                status, video_url, err = seedance_status(task_id)
             if status == "succeeded" and video_url:
                 break
             if status in ("failed", "cancelled", "expired"):
-                raise RuntimeError(f"Seedance 生成失败：{err or status}")
+                raise RuntimeError(f"{label}生成失败：{err or status}")
             if status not in ("queued", "running", ""):
-                raise RuntimeError(f"Seedance 状态异常：{status} {err}")
+                raise RuntimeError(f"{label}状态异常：{status} {err}")
             time.sleep(VIDEOGEN_POLL_SECONDS)
         set_vg_job(jid, progress=85, message="正在下载视频…")
-        seedance_download(video_url, out_path)
+        if provider == "wan":
+            wan_download(video_url, out_path)
+        else:
+            seedance_download(video_url, out_path)
     except Exception as e:
         log_traceback("videogen")
         shutil.rmtree(rec_dir, ignore_errors=True)
@@ -567,7 +597,8 @@ def run_vg_job(jid, image_path, motion, duration, resolution):
     dur = _probe_seconds(out_path) or float(duration)
     rec = {"id": rid, "video": "video.mp4",
            "duration": round(dur, 1), "motion": motion,
-           "resolution": resolution, "created": int(time.time())}
+           "resolution": resolution, "provider": provider,
+           "created": int(time.time())}
     saved = load_videogen_store()
     saved.insert(0, rec)
     save_videogen_store(saved[:50])
@@ -1329,8 +1360,25 @@ class Handler(BaseHTTPRequestHandler):
                                    "videogen_motions":
                                        {k: v[0] for k, v
                                         in VIDEOGEN_MOTIONS.items()},
-                                   "videogen_resolutions":
-                                       seedance_resolutions(),
+                                   "videogen_providers": {
+                                       "wan": {
+                                           "label": "通义万相",
+                                           "configured":
+                                               bool(load_wan()[0]),
+                                           "resolutions":
+                                               wan_capabilities()[0],
+                                           "durations":
+                                               wan_capabilities()[1],
+                                           "note": "免费额度 50 秒 · 之后按量付费"},
+                                       "seedance": {
+                                           "label": "Seedance",
+                                           "configured":
+                                               bool(load_seedance()[0]),
+                                           "resolutions":
+                                               seedance_resolutions(),
+                                           "durations": [5, 10],
+                                           "note": "需账户余额 200 元开通 · "
+                                                   "720p 约 ¥2.5/5 秒"}},
                                    "bgm_styles": BGM_STYLES})
         if path == "/api/tongkuan/list":
             return self.send_json({"items": load_tongkuan_store()})
@@ -2093,21 +2141,34 @@ class Handler(BaseHTTPRequestHandler):
                     body, self.headers.get("Content-Type", ""))
             except Exception as e:  # noqa
                 return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            provider = (fields.get("provider") or "wan").strip()
+            if provider not in ("wan", "seedance"):
+                provider = "wan"
+            if provider == "wan":
+                allowed_res, allowed_dur = wan_capabilities()
+            else:
+                allowed_res = seedance_resolutions()
+                allowed_dur = [5, 10]
             motion = (fields.get("motion") or "push").strip()
             if motion not in VIDEOGEN_MOTIONS:
                 motion = "push"
             try:
-                duration = int((fields.get("duration") or "5").strip())
+                duration = int((fields.get("duration")
+                                or str(allowed_dur[0])).strip())
             except ValueError:
-                duration = 5
-            if duration not in (5, 10):
-                duration = 5
-            resolution = (fields.get("resolution") or "720p").strip()
-            allowed_res = seedance_resolutions()
+                duration = allowed_dur[0]
+            if duration not in allowed_dur:
+                return self.send_json(
+                    {"error": f"这个模型不支持 {duration} 秒，"
+                              "可选 "
+                              + "、".join(str(x) for x in allowed_dur)
+                              + " 秒"}, 400)
+            resolution = (fields.get("resolution")
+                          or allowed_res[0]).strip()
             if resolution not in allowed_res:
                 return self.send_json(
-                    {"error": f"这个模型不支持 {resolution}，"
-                              f"最高 {allowed_res[0]}"}, 400)
+                    {"error": f"这个模型不支持 {resolution}，可选 "
+                              + "、".join(allowed_res)}, 400)
             imgs = [x for x in files if x[0] == "image"]
             if not imgs:
                 return self.send_json({"error": "请先上传商品图"}, 400)
@@ -2127,7 +2188,7 @@ class Handler(BaseHTTPRequestHandler):
                        message="排队中…", created=time.time())
             threading.Thread(target=run_vg_job,
                              args=(jid, img_path, motion, duration,
-                                   resolution),
+                                   resolution, provider),
                              daemon=True).start()
             return self.send_json({"id": jid})
         if path == "/api/videogen/delete":
