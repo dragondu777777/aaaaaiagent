@@ -1782,15 +1782,6 @@ def _parse_sse_payload(payload):
     return audio, words, out.get("finish_reason") == "stop"
 
 
-def cosy_instruction(voice_id):
-    """CosyVoice 情感指令：让配音带点人味、有起伏，不再是平铺直叙。
-    v3-flash 系统音色只接受固定格式（“你说话的情感是happy。”）；
-    复刻音色支持任意自然语言。指令超 100 字符会被拒，这里都远小于上限。"""
-    if voice_id in COSY_VOICES:
-        return "你说话的情感是happy。"
-    return "请用活泼热情的语气，像探店主播一样生动地说话。"
-
-
 def normalize_voice_loudness(wav_path, workdir):
     """把配音响度归一化到 -16 LUFS（短视频常用标准），解决 CosyVoice
     出来声音偏小的问题。单遍 loudnorm，只调增益不改时长，字幕时间戳
@@ -1810,7 +1801,7 @@ def normalize_voice_loudness(wav_path, workdir):
     return wav_path
 
 
-def _cosy_sse(key, workspace, voice_id, ssml_text, speed, instruction=None):
+def _cosy_sse(key, workspace, voice_id, ssml_text, speed):
     """CosyVoice SSE 流式合成：SSML 断句 + 词级时间戳。
     返回 (音频字节, 词列表)。无音频或 HTTP 报错都抛错。"""
     import requests
@@ -1825,8 +1816,6 @@ def _cosy_sse(key, workspace, voice_id, ssml_text, speed, instruction=None):
                       "rate": float(speed), "enable_ssml": True,
                       "word_timestamp_enabled": True,
                       "language_hints": ["zh"]}}
-    if instruction:
-        body["input"]["instruction"] = instruction
     r = requests.post(url, headers=headers, json=body, stream=True,
                       timeout=(10, 120))
     if r.status_code != 200:
@@ -1859,8 +1848,7 @@ def _cosy_sse(key, workspace, voice_id, ssml_text, speed, instruction=None):
     return bytes(audio), words
 
 
-def _cosy_plain(key, workspace, voice_id, plain_text, speed,
-                instruction=None):
+def _cosy_plain(key, workspace, voice_id, plain_text, speed):
     """CosyVoice 非流式合成（普通文本）：返回完整音频字节。
     走 output.audio.url 下载（24 小时有效）；无词级时间戳。"""
     import requests
@@ -1872,8 +1860,6 @@ def _cosy_plain(key, workspace, voice_id, plain_text, speed,
             "input": {"text": plain_text, "voice": voice_id,
                       "format": "wav", "sample_rate": 24000,
                       "rate": float(speed), "language_hints": ["zh"]}}
-    if instruction:
-        body["input"]["instruction"] = instruction
     r = requests.post(url, headers=headers, json=body, timeout=90)
     if r.status_code != 200:
         raise RuntimeError("CosyVoice 合成失败：" + _cosy_err(r))
@@ -1906,34 +1892,15 @@ def cosyvoice_tts(text, voice_id, speed, workdir):
             "未配阿里云 DashScope key/业务空间 ID（config.json）")
     audio = None
     words = []
-    instruction = cosy_instruction(voice_id)
-    # 指令格式若不被该音色支持会报错：先带指令试，失败就去掉指令重试，
-    # 保证老音色不受影响；流式不行再走普通文本。
-    attempts = [instruction, None] if instruction else [None]
-    for instr in attempts:
-        try:
-            audio, words = _cosy_sse(key, workspace, voice_id,
-                                     build_ssml(text, speed), speed,
-                                     instruction=instr)
-            break
-        except Exception as e:
-            if instr is None:
-                print(f"CosyVoice 流式合成失败（{e}），改用普通文本非流式重试",
-                      flush=True)
-            else:
-                print(f"CosyVoice 带情感指令流式失败（{e}），去掉指令重试",
-                      flush=True)
+    try:
+        audio, words = _cosy_sse(key, workspace, voice_id,
+                                 build_ssml(text, speed), speed)
+    except Exception as e:
+        print(f"CosyVoice 流式合成失败（{e}），改用普通文本非流式重试",
+              flush=True)
     if audio is None:
-        for instr in attempts:
-            try:
-                audio = _cosy_plain(key, workspace, voice_id, text, speed,
-                                    instruction=instr)
-                words = []
-                break
-            except Exception as e:
-                print(f"CosyVoice 普通合成失败（{e}）", flush=True)
-    if audio is None:
-        raise RuntimeError("CosyVoice 合成失败（流式/普通、带指令/不带指令都试过）")
+        audio = _cosy_plain(key, workspace, voice_id, text, speed)
+        words = []
     raw = os.path.join(workdir, "cosy_voice.wav")
     with open(raw, "wb") as f:
         f.write(audio)
