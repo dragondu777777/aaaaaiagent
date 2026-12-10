@@ -1613,6 +1613,10 @@ def edge_tts(text, voice_id, speed, workdir):
         raise RuntimeError("Edge 音频转码失败：" + (r.stderr or "")[-500:])
     dur = probe_duration(wav)
     words = [w for w in words if w["start"] < dur]
+    if words and not _words_match_text(words, text, dur):
+        print("Edge TTS 词级时间戳与文案对不上，音频保留，字幕改用整句",
+              flush=True)
+        words = []
     if not words:
         # 词级时间戳缺失只降级字幕，不丢音频（之前这里直接报错，
         # 把好好的音频扔掉再回退 Piper，是“没声音”的帮凶之一）。
@@ -1652,31 +1656,49 @@ def _dedupe_words(words):
     """CosyVoice SSE 去重：同一句的字会在多个事件里重复发（长句音频
     分多块回传时，每块都带上整句的词），直接 extend 会让同一句在
     words 里出现很多遍，字幕切行后同一句重叠堆成一堵墙。
-    判重用两把钥匙，任一命中即为重复：(句编号, 句内字位置)——同一
-    句同一个字只应出现一次；(文本, 开始, 结束)——同一个字同一时刻
-    只应出现一次。正常说话里同一个字两次出现至少差 0.1 秒，不会误删。
-    最后按开始时间排好序，保证切行顺序就是朗读顺序。"""
-    seen_struct, seen_time, out = set(), set(), []
+    只按 (文本, 开始, 结束) 去重：重复投递的同一个字时间戳完全相同；
+    正常说话里同一个字两次出现时间一定不同，不会误删。
+    注意：不要用 (句编号, 句内位置) 去重——实测发现它会误删整句
+    （句编号/位置在不同事件里并不总是一致的）；也不要按时间重排，
+    SSE 到达顺序本身就是朗读顺序，重排反而可能把句子搅混。"""
+    seen, out = set(), []
     for w in words:
-        sent, idx = w.get("sent"), w.get("idx")
-        k_struct = (sent, idx) if sent is not None and idx is not None else None
-        k_time = (w.get("text"), w.get("start"), w.get("end"))
-        if k_struct is not None and k_struct in seen_struct:
+        k = (w.get("text"), w.get("start"), w.get("end"))
+        if k in seen:
             continue
-        if k_time in seen_time:
-            continue
-        if k_struct is not None:
-            seen_struct.add(k_struct)
-        seen_time.add(k_time)
+        seen.add(k)
         out.append(w)
-    out.sort(key=lambda x: (x.get("start", 0.0), x.get("end", 0.0)))
     return out
+
+
+def _words_match_text(words, text, dur):
+    """词级时间戳是否可信，不可信就别用它写逐词字幕，改用整句字幕。
+    校验两点：拼出的文本去掉标点空格后必须等于原文（重复投递去重后
+    仍对不上、或漏了词，都会在这里露馅）；时间必须单调递增且落在
+    音频时长内（有的后端时间戳按句从零算，排出来句子会搅在一起）。"""
+    import re
+
+    def _norm(s):
+        return re.sub(r"[\s，。！？；：、…·—\-_()（）《》\"'\"' ]", "", s or "")
+    if not words:
+        return False
+    if _norm("".join(w.get("text", "") for w in words)) != _norm(text):
+        return False
+    prev_end = 0.0
+    for w in words:
+        s, e = w.get("start", 0.0), w.get("end", 0.0)
+        if e < s or s < prev_end - 0.05 or e > dur + 0.5:
+            return False
+        if e - s > 1.5:
+            # 单个字念 1.5 秒以上基本不可能，是时间戳错位。
+            return False
+        prev_end = max(prev_end, e)
+    return True
 
 
 def _parse_sse_payload(payload):
     """解析一段 SSE data 内容，返回 (音频字节, 词列表, 是否结束)。
-    词：output.sentence.words 里的 {text, begin_time, end_time}（毫秒）。
-    每个词额外带 sent（句编号）、idx（句内字位置），供去重用。"""
+    词：output.sentence.words 里的 {text, begin_time, end_time}（毫秒）。"""
     try:
         obj = json.loads(payload)
     except Exception:
@@ -1694,17 +1716,11 @@ def _parse_sse_payload(payload):
         except Exception:
             audio = b""
     words = []
-    sent_obj = (out.get("sentence") or {})
-    sent_idx = sent_obj.get("index")
-    for w in (sent_obj.get("words") or []):
+    for w in ((out.get("sentence") or {}).get("words") or []):
         try:
-            wd = {"text": w["text"],
-                  "start": w["begin_time"] / 1000.0,
-                  "end": w["end_time"] / 1000.0}
-            if sent_idx is not None and w.get("begin_index") is not None:
-                wd["sent"] = sent_idx
-                wd["idx"] = w["begin_index"]
-            words.append(wd)
+            words.append({"text": w["text"],
+                          "start": w["begin_time"] / 1000.0,
+                          "end": w["end_time"] / 1000.0})
         except Exception:
             pass
     return audio, words, out.get("finish_reason") == "stop"
@@ -1822,6 +1838,12 @@ def cosyvoice_tts(text, voice_id, speed, workdir):
         raise RuntimeError("CosyVoice 音频转码失败：" + (r.stderr or "")[-500:])
     dur = probe_duration(wav)
     words = [w for w in words if w["start"] < dur]
+    if words and not _words_match_text(words, text, dur):
+        # 词级时间戳不可信（重复、漏词或时间错位）时别硬用逐词字幕，
+        # 否则字幕会缺句、串句；音频保留，字幕改用整句。
+        print("CosyVoice 词级时间戳与文案对不上，音频保留，字幕改用整句",
+              flush=True)
+        words = []
     if not words:
         # 词级时间戳缺失只降级字幕，不丢音频。
         print("CosyVoice 未返回词级时间戳，音频保留，字幕改用整句", flush=True)
