@@ -331,9 +331,7 @@ def load_dashscope():
 # 环境变量 DOUBAO_API_KEY / DOUBAO_ENDPOINT_ID；绝不进仓库。
 # 注意：拆解没有可回退的模型——没配 key/接入点时入口明确提示，不静默。
 DOUBAO_BASE = "https://ark.cn-beijing.volces.com/api/v3"
-DOUBAO_TIMEOUT = 300
-# 非流式调用超时 300 秒：接入点闲久了会缩容，第一次调用冷启动可能要
-# 几分钟（方舟文档），180 秒会在热身中途断掉再重试，反而更慢。
+DOUBAO_TIMEOUT = 180
 
 
 def load_doubao():
@@ -357,25 +355,36 @@ def load_doubao():
 def doubao_chat(key, endpoint, messages, max_tokens=4000):
     """调豆包 Chat Completions（OpenAI 兼容），返回 message.content 文本。
     messages 里可含 image_url（base64 data URL）做视觉理解。
-    网络异常（超时/断连）重试一次，仍失败再报错。"""
+    thinking 强制关闭：Seed 2.1 Pro 默认开深度思考，简单问题也要先想
+    几十秒（实测约 1500 思考 token、40 秒），写文案/拆解/打标签都不需要；
+    关掉后约 2 秒回，思考 token 也不再按输出价计费。
+    网络异常（超时/断连）重试一次，仍失败再报错；个别旧版接入点若报
+    thinking 不支持，去掉该字段再试一次。"""
     import requests
     import time
     body = {"model": endpoint, "messages": messages,
-            "temperature": 0.3, "max_tokens": max_tokens}
-    r = None
-    for attempt in (1, 2):
-        try:
-            r = requests.post(DOUBAO_BASE + "/chat/completions",
-                              headers={"Content-Type": "application/json",
-                                       "Authorization": f"Bearer {key}"},
-                              json=body, timeout=DOUBAO_TIMEOUT)
-            break
-        except Exception as e:
-            if attempt == 1:
-                print("豆包调用超时/网络异常，5 秒后重试一次…", flush=True)
-                time.sleep(5)
-                continue
-            raise RuntimeError(f"豆包调用失败（网络）：{e}")
+            "temperature": 0.3, "max_tokens": max_tokens,
+            "thinking": {"type": "disabled"}}
+
+    def _post(payload):
+        for attempt in (1, 2):
+            try:
+                return requests.post(
+                    DOUBAO_BASE + "/chat/completions",
+                    headers={"Content-Type": "application/json",
+                             "Authorization": f"Bearer {key}"},
+                    json=payload, timeout=DOUBAO_TIMEOUT)
+            except Exception as e:
+                if attempt == 1:
+                    print("豆包调用超时/网络异常，5 秒后重试一次…", flush=True)
+                    time.sleep(5)
+                    continue
+                raise RuntimeError(f"豆包调用失败（网络）：{e}")
+
+    r = _post(body)
+    if r.status_code == 400 and "thinking" in r.text.lower():
+        body.pop("thinking", None)
+        r = _post(body)
     if r.status_code != 200:
         raise RuntimeError(f"豆包调用失败（{r.status_code}）："
                            + r.text[:300])

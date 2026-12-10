@@ -1919,7 +1919,7 @@ function renderCopyTitles(el, titles) {
 function copySlowHint(progEl) {
   /* 等超过 30 秒还没回，换一句解释，免得以为卡死了 */
   return setTimeout(() => {
-    progEl.textContent = "等得有点久，可能是方舟在热身，稍等…";
+    progEl.textContent = "等得有点久，方舟还没回话，稍等…";
   }, 30000);
 }
 async function updateCopyKeyHint() {
