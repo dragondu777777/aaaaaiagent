@@ -53,6 +53,28 @@ FONT_FILE = os.path.join(FONTS_DIR, "NotoSansCJK-Bold.ttc")
 # 文件是可选的依赖（约 7MB，见 fonts/NotoSerifCJKsc-Bold.otf），
 # 没放进来时自动回退到黑体，不报错。
 SERIF_FONT_FILE = os.path.join(FONTS_DIR, "NotoSerifCJKsc-Bold.otf")
+# 图上那种圆润活泼的字体：站酷快乐体（ZCOOL KuaiLe，免费可商用，OFL）。
+# 文件是可选的依赖（约 1.4MB，见 fonts/ZCOOLKuaiLe-Regular.ttf），
+# 没放进来时自动回退到黑体，不报错。
+ROUNDED_FONT_FILE = os.path.join(FONTS_DIR, "ZCOOLKuaiLe-Regular.ttf")
+# 字幕字体选项：key → （字体族名，字体文件）。族名是 libass/fontconfig
+# 认的名字，文件要在 FONTS_DIR 里（subtitles 滤镜的 fontsdir 指过去）。
+# 文件没装进来时自动回退到黑体，不报错。
+SUB_FONTS = {
+    "sans": ("Noto Sans CJK SC", FONT_FILE),
+    "serif": ("Noto Serif CJK SC", SERIF_FONT_FILE),
+    "kuaile": ("ZCOOL KuaiLe", ROUNDED_FONT_FILE),
+}
+
+
+def resolve_sub_font(key):
+    """字幕字体 key → 字体族名；key 非法或文件没装就回退到黑体。"""
+    fam, path = SUB_FONTS.get(key or "sans", SUB_FONTS["sans"])
+    if key == "sans" or os.path.exists(path):
+        return fam
+    return SUB_FONTS["sans"][0]
+
+
 if not os.path.exists(FONT_FILE):
     FONT_FILE = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
     FONTS_DIR = os.path.dirname(FONT_FILE)
@@ -1985,17 +2007,18 @@ def _ass_escape(s):
     return s.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
-# 顶部钩子配色（每次随机一种）：字色用鲜艳色或黑白，底框只用半透明
-# 黑/白（0.45 不透明度），不要红底黑底蓝底那种实色底框。
+# 顶部钩子配色（每次随机一种）：字色只留黑、白、金、灰四种，
+# 金色要是金色、不能是黄色（不用亮黄 0xFFD60A 那种）；底框只用
+# 半透明黑/白（0.45 不透明度），不要红底黑底蓝底那种实色底框。
 # l1/b1 是第一行（抓眼球）的字色/底框色，l2/b2 是第二行（点好处）。
 HOOK_SCHEMES = [
-    {"label": "红字", "l1": "0xFF2D2D", "b1": "0x000000",
+    {"label": "金字", "l1": "0xFFB800", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
     {"label": "白字", "l1": "0xFFFFFF", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
     {"label": "黑字", "l1": "0x1A1A1A", "b1": "0xFFFFFF",
      "l2": "0xFFFFFF", "b2": "0x000000"},
-    {"label": "蓝字", "l1": "0x3B82F6", "b1": "0x000000",
+    {"label": "灰字", "l1": "0xA8A8A8", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
 ]
 
@@ -2043,7 +2066,7 @@ def split_word_lines(words, max_chars=14, gap=0.5):
 
 
 def write_plain_ass(words, dur, workdir, colors, max_chars=14,
-                    margin_v=300):
+                    margin_v=300, fontname="Noto Sans CJK SC"):
     """整行字幕（ASS，无卡拉 OK）：每行是一句/一小句，整行同时出现、
     同时消失，不逐词变色——卡拉 OK 一直没生效，干脆不要，字体样式
     本身做舒服（白字、深描边、阴影）就够了。
@@ -2059,7 +2082,7 @@ def write_plain_ass(words, dur, workdir, colors, max_chars=14,
         "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,Noto Sans CJK SC,{st['fontsize']},{st['primary']},{st['secondary']},&H80000000,"
+        f"Style: Default,{fontname},{st['fontsize']},{st['primary']},{st['secondary']},&H80000000,"
         f"&H00000000,1,0,0,0,100,100,0,0,1,{st['outline']},{st['shadow']},2,10,10,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
@@ -2317,7 +2340,7 @@ def _quote_event(raw, plain, start, end, max_chars):
     return ks, min(ke, end), raw_q
 
 
-def restyle_sub(sub, style, workdir):
+def restyle_sub(sub, style, workdir, fontname="Noto Sans CJK SC"):
     """非经典样式时，把字幕重写成带该样式的 .ass（逐词高亮保留）。
     经典样式直接返回原文件（write_plain_ass 已按经典样式写好位置/行长）。
     金句样式：不再叠加中屏大字层，每行只显示提取出的金句短语一行。"""
@@ -2336,7 +2359,7 @@ def restyle_sub(sub, style, workdir):
         "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,Noto Sans CJK SC,{st['fontsize']},"
+        f"Style: Default,{fontname},{st['fontsize']},"
         f"{st['primary']},{st['secondary']},&H80000000,{st['back']},"
         f"1,0,0,0,100,100,0,0,{st['border_style']},{st['outline']},{st['shadow']},"
         f"{st['alignment']},10,10,{st['margin_v']},1\n"
@@ -2716,7 +2739,8 @@ def piper_tts(text, voice, speed, workdir):
         "Piper 配音失败（全部后端都试过）：\n" + joined + f"\n{hint}")
 
 
-def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14):
+def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
+        sub_font="sans"):
     """配音总入口。返回 (wav, 字幕路径, 时长, info)。
     优先级：CosyVoice（已配 key 时）→ Edge → Piper；任一环节失败都
     自动回退下一后端，并在 info['note'] 写明实际用的后端/音色，不静默。
@@ -2733,7 +2757,8 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14):
             label = cosy_voice_label(voice)
             if words and word_subs != "off":
                 sub = write_plain_ass(words, dur, workdir, None,
-                                     max_chars=max_chars)
+                                     max_chars=max_chars,
+                                     fontname=resolve_sub_font(sub_font))
                 base = f"CosyVoice 配音（{label}），字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
@@ -2757,7 +2782,8 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14):
             info.update(backend="edge", voice=voice)
             if words and word_subs != "off":
                 sub = write_plain_ass(words, dur, workdir, None,
-                                     max_chars=max_chars)
+                                     max_chars=max_chars,
+                                     fontname=resolve_sub_font(sub_font))
                 base = "Edge 配音，字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
@@ -2866,7 +2892,7 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name,
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry, sentences=None, sub_style="classic",
-             bgm_volume=0.18, hook_title=None):
+             bgm_volume=0.18, hook_title=None, sub_font="sans"):
     """合成画面。
     视频素材自动剪辑：按配音句子切镜头、场景切换点就近贴合、每镜头缓慢
     推镜、镜头间 0.3s 淡入淡出；照片保持原有 zoompan 推镜。
@@ -2874,10 +2900,13 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     bgm_volume 是混音时 BGM 的音量（配音版默认 0.18；纯音乐版传 1.0，
     让音乐顶上去）。
     hook_title 是顶部钩子标题（1–2 行）：第一行抓眼球，第二行点好处，
-    配色每次随机（鲜艳色或黑白）；不传则沿用老样子“店名 · 行业标签”单行条。"""
+    字色只留黑/白/金/灰四种、配色每次随机；不传则沿用老样子“店名 · 行业标签”单行条。
+    sub_font 是字幕字体（sans 黑体 / serif 宋体 / kuaile 快乐体），
+    字体文件没装时自动回退黑体。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
-    sub = restyle_sub(sub, sub_style, workdir)
+    sub_fontname = resolve_sub_font(sub_font)
+    sub = restyle_sub(sub, sub_style, workdir, fontname=sub_fontname)
     per = dur / len(media)
     # 句子统一成 (start, end, text)：老调用只传 (start, end) 时文本为空，
     # 匹配不到关键词就按原顺序播，不报错。
@@ -2966,8 +2995,14 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         align = random.choice(["center", "left"])
         bg = random.choice(["glass", "naked"])
         scheme = random.choice(HOOK_SCHEMES)
-        hook_font = (SERIF_FONT_FILE if os.path.exists(SERIF_FONT_FILE)
-                     else FONT_FILE)
+        # 钩子字体每次随机换：黑体、衬线（宋体）、快乐体（圆润活泼），
+        # 没装进来的字体不参与，保证不报错。
+        hook_fonts = [(FONT_FILE, "sans")]
+        if os.path.exists(SERIF_FONT_FILE):
+            hook_fonts.append((SERIF_FONT_FILE, "serif"))
+        if os.path.exists(ROUNDED_FONT_FILE):
+            hook_fonts.append((ROUNDED_FONT_FILE, "kuaile"))
+        hook_font, hook_font_label = random.choice(hook_fonts)
         y1 = 48
         fs1 = max(30, min(56, 660 // max(len(hook_title[0]), 1)))
         box_h = 24 if bg == "glass" else 0
@@ -2990,8 +3025,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         with open(os.path.join(workdir, "hook_style.json"), "w",
                   encoding="utf-8") as f:
             json.dump({"align": align, "bg": bg, "scheme": scheme["label"],
-                       "font": ("serif" if hook_font == SERIF_FONT_FILE
-                                else "sans"),
+                       "font": hook_font_label,
                        "label": ("居左" if align == "left" else "居中")
                                 + " · "
                                 + ("半透明底" if bg == "glass" else "无底框")
@@ -3025,12 +3059,12 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
             prim, sec = colors["sub"], "&HFFFFFF"
             mv = 65  # .srt 坐标空间是 384x288，65 对应画面约 y=960
             fs, ol, sh = 15, 1, 0
-        force = (f"force_style='FontName=Noto Sans CJK SC,FontSize={fs},Bold=1,"
+        force = (f"force_style='FontName={sub_fontname},FontSize={fs},Bold=1,"
                  f"PrimaryColour={prim},SecondaryColour={sec},"
                  f"OutlineColour=&H80000000,Outline={ol},Shadow={sh},"
                  f"MarginV={mv},Alignment=2'")
     else:
-        force = "force_style='FontName=Noto Sans CJK SC'"
+        force = f"force_style='FontName={sub_fontname}'"
     vchain += (
         f"[{cur}]subtitles='{rel(sub)}':fontsdir={rel(FONTS_DIR)}:"
         f"{force}[vout]")
@@ -3373,6 +3407,10 @@ def main():
     ap.add_argument("--sub-style", default="auto",
                     choices=["auto", "classic", "big", "quote", "boxed"],
                     help="字幕样式：auto 每次随机选一种（经典/大字/金句/黑底）")
+    ap.add_argument("--sub-font", default="sans",
+                    choices=["sans", "serif", "kuaile"],
+                    help="字幕字体：sans 黑体（默认）、serif 宋体、kuaile 快乐体"
+                         "（圆润活泼；serif/kuaile 需装字体依赖包，否则回退黑体）")
     ap.add_argument("--preview-voice", default="",
                     help="只生成一段音色试听 mp3，不生成视频")
     ap.add_argument("--preview-out", default="preview.mp3")
@@ -3467,7 +3505,8 @@ def main():
 
     def _do_tts(text, speed):
         return tts(text, a.voice, speed, a.workdir,
-                   word_subs=a.word_subs, max_chars=st["max_chars"])
+                   word_subs=a.word_subs, max_chars=st["max_chars"],
+                   sub_font=a.sub_font)
 
     try:
         wav, sub, dur, tts_info = _do_tts(script, a.speed)
@@ -3572,7 +3611,7 @@ def main():
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
              a.shop, a.price, a.industry,
              sentences=sentences, sub_style=used_style,
-             hook_title=hook_title)
+             hook_title=hook_title, sub_font=a.sub_font)
     # 成片兜底检查：必须有音频轨，否则明确报错。
     r = subprocess.run(
         [FFPROBE, "-v", "error", "-select_streams", "a",

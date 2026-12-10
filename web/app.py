@@ -1088,6 +1088,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--duration", str(params.get("duration", 30)),
            "--word-subs", params.get("word_subs", "auto"),
            "--sub-style", params.get("sub_style", "auto"),
+           "--sub-font", params.get("sub_font", "sans"),
            "--top-title", params.get("top_title", ""),
            "--images", img_dir, "--out", out_path, "--workdir", workdir]
     if params.get("script_file"):
@@ -2324,12 +2325,15 @@ class Handler(BaseHTTPRequestHandler):
             "bgm": f("bgm", "light"),
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
             "sub_style": f("sub_style", "auto"),
+            "sub_font": f("sub_font", "sans"),
             "custom_script": f("custom_script"),
             "top_title": f("top_title"),
         }
         if params["sub_style"] not in ("auto", "classic", "big",
                                        "quote", "boxed"):
             params["sub_style"] = "auto"
+        if params["sub_font"] not in ("sans", "serif", "kuaile"):
+            params["sub_font"] = "sans"
         if sub and sub not in params["need"]:
             params["need"] = f"主营{sub}。" + params["need"]
         try:

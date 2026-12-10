@@ -557,11 +557,18 @@
       <select id="subStyle">
         <option value="auto">随机（每次换一种）</option>
         <option value="classic">经典 · 底部白字</option>
-        <option value="big">大字 · 黄色加粗</option>
-        <option value="quote">金句 · 大字金句</option>
+        <option value="big">大字 · 超大白字</option>
+        <option value="quote">金句 · 大字提炼一句</option>
         <option value="boxed">黑底 · 白字黑底条</option>
       </select>
-      <div style="font-size:12px;color:var(--faint);margin-top:6px">选随机时，每条成片轮换一种样式，结果页会写明这次用的是哪种。</div></div>    </div>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">选随机时，每条成片轮换一种样式，结果页会写明这次用的是哪种。</div></div>
+      <div class="mt"><div class="lbl">字幕字体</div>
+      <select id="subFont">
+        <option value="sans">黑体（默认）</option>
+        <option value="serif">宋体（需装衬线字体包）</option>
+        <option value="kuaile">快乐体 · 圆润活泼（需装快乐体字体包）</option>
+      </select>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">顶部钩子标题的字体每次随机换（黑体/宋体/快乐体），有哪个字体包就用哪个。</div></div>    </div>
 
     <button class="go" id="go">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.9L12 16.5l-1.9-5.6L4.5 9l5.6-1.4L12 2Zm7 11 .9 2.6L22.5 17l-2.6.9L19 20.5l-.9-2.6L15.5 17l2.6-1.4L19 13ZM5 15l.7 2L7.7 17.7 5.7 18.4 5 20.4l-.7-2-2-.7 2-.7L5 15Z"/></svg>
@@ -1159,6 +1166,7 @@ let defaultVoice = null;  /* 声音库里设的默认音色（可能是克隆音
 let speed = "1.0";
 let duration = 30;
 let subStyle = "auto";
+let subFont = "sans";
 let bgm = "light";
 let previewAudio = null;
 let previewBtn = null;
@@ -1556,6 +1564,7 @@ async function init() {
   });
 
   $("subStyle").onchange = e => { subStyle = e.target.value || "auto"; };
+  $("subFont").onchange = e => { subFont = e.target.value || "sans"; };
 
   await fetchProfiles();
   renderDots();
@@ -2852,6 +2861,7 @@ $("go").onclick = async () => {
   fd.append("speed", speed);
   fd.append("bgm", bgm);
   fd.append("sub_style", subStyle);
+  fd.append("sub_font", subFont);
   fd.append("duration", String(duration));
   fd.append("top_title", $("topTitle").value.trim());
   if (customScript) fd.append("custom_script", customScript);
