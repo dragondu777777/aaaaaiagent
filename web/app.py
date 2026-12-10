@@ -1088,6 +1088,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--duration", str(params.get("duration", 30)),
            "--word-subs", params.get("word_subs", "auto"),
            "--sub-style", params.get("sub_style", "auto"),
+           "--top-title", params.get("top_title", ""),
            "--images", img_dir, "--out", out_path, "--workdir", workdir]
     if params.get("script_file"):
         cmd += ["--script-file", params["script_file"]]
@@ -1118,13 +1119,17 @@ def run_job(jid, params, img_dir, out_path, workdir):
             log.write(f"\n[exit code] {proc.returncode}\n")
         if proc.returncode == 0 and os.path.exists(out_path):
             titles = []
+            hook_title = []
             tp = os.path.join(workdir, "titles.json")
             if os.path.exists(tp):
                 try:
                     with open(tp, encoding="utf-8") as f:
-                        titles = json.load(f).get("titles", [])
+                        _tj = json.load(f)
+                        titles = _tj.get("titles", [])
+                        hook_title = _tj.get("hook_title", [])
                 except Exception:
                     titles = []
+                    hook_title = []
             # 回退透明化：Edge 失败回退到华燕时，在结果页明示，
             # 否则用户会以为听到的就是选的那个音色。
             tts_info = {}
@@ -1179,7 +1184,8 @@ def run_job(jid, params, img_dir, out_path, workdir):
                 except Exception:
                     match_info = {}
             set_job(jid, status="done", progress=100, message="生成完成",
-                    titles=titles, tts=tts_info, tts_warn=tts_warn,
+                    titles=titles, hook_title=hook_title,
+                    tts=tts_info, tts_warn=tts_warn,
                     actual_duration=actual_dur, sub_style=sub_style,
                     duration_note=dur_note, match_info=match_info)
         else:
@@ -2198,7 +2204,7 @@ class Handler(BaseHTTPRequestHandler):
                 if style == "hook":
                     hooks = doubao_hooks(key, ep, shop, need, industry)
                     return self.send_json({"hooks": hooks})
-                script, titles = doubao_script_and_titles(
+                script, titles, _hook = doubao_script_and_titles(
                     key, ep, shop, need, industry, price, address,
                     duration, style=style)
                 return self.send_json({"script": script, "titles": titles})
@@ -2309,6 +2315,7 @@ class Handler(BaseHTTPRequestHandler):
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
             "sub_style": f("sub_style", "auto"),
             "custom_script": f("custom_script"),
+            "top_title": f("top_title"),
         }
         if params["sub_style"] not in ("auto", "classic", "big",
                                        "quote", "boxed"):

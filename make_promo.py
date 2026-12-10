@@ -1409,6 +1409,12 @@ def template_titles(shop, industry):
     return [t.format(shop=shop) for t in ind["titles"]]
 
 
+def template_hook_title(shop, industry):
+    """没配豆包 key 时的顶部钩子：店名 + 行业标签，两行金黑样式。"""
+    ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
+    return [shop, ind["tagline"]]
+
+
 def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
                              address, duration=30, style="store"):
     """调豆包（方舟 doubao-seed-2-1-pro）生成文案+标题，失败返回 None 走模板。
@@ -1452,7 +1458,12 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
         "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。\n\n"
         + "\n".join(facts)
         + "\n\n另外给出3个发布标题，每个不超过20字。"
-          "只输出 JSON：{\"script\": \"...\", \"titles\": [\"...\", \"...\", \"...\"]}"
+          "再给出视频顶部钩子标题，分两行：第一行一句反差或悬念式短句"
+          "（不超过12字），第二行一句结论或好处（不超过12字），像"
+          "“好家不是样板间 / 住着舒服才值钱”这样，第一行抓眼球，"
+          "第二行点出好处。"
+          "只输出 JSON：{\"script\": \"...\", \"titles\": [\"...\", \"...\", \"...\"], "
+          "\"hook_title\": [\"...\", \"...\"]}"
     )
     text = doubao_chat(key, endpoint,
                        [{"role": "user", "content": prompt}],
@@ -1460,6 +1471,7 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
     obj = _doubao_json(text)
     script = obj["script"].strip()
     titles = [t.strip() for t in obj.get("titles", []) if t.strip()][:3]
+    hook = [h.strip() for h in obj.get("hook_title", []) if h.strip()][:2]
     if not script:
         raise ValueError("豆包返回空文案")
     # 字数偏差只记日志提示，不强制截断（截断会断句）。
@@ -1470,7 +1482,7 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
     if dev > 0.25:
         print(f"提示：文案字数与目标时长偏差 {dev:.0%}，"
               "成片时长会比选的档位偏长/偏短", flush=True)
-    return script, titles
+    return script, titles, hook
 
 
 def doubao_hooks(key, endpoint, shop, need, industry):
@@ -1495,21 +1507,26 @@ def doubao_hooks(key, endpoint, shop, need, industry):
 
 def write_script_and_titles(shop, need, industry, price, address,
                             duration=30):
+    """写口播文案 + 3 个发布标题 + 顶部钩子标题（两行）。
+    返回 (script, titles, hook_title)。"""
     key, ep = load_doubao()
     if key and ep:
         try:
-            script, titles = doubao_script_and_titles(
+            script, titles, hook = doubao_script_and_titles(
                 key, ep, shop, need, industry, price, address, duration)
             print("文案来源：大模型（豆包）", flush=True)
             if len(titles) < 3:
                 titles = (titles + template_titles(shop, industry))[:3]
-            return script, titles
+            if not hook:
+                hook = template_hook_title(shop, industry)
+            return script, titles, hook
         except Exception as e:
             print(f"大模型文案失败（{e}），回退行业模板", flush=True)
     else:
         print("文案来源：行业模板（未配豆包 key）", flush=True)
     return (template_script(shop, need, industry, price, address, duration),
-            template_titles(shop, industry))
+            template_titles(shop, industry),
+            template_hook_title(shop, industry))
 
 
 # ---------- 配音 ----------
@@ -2775,13 +2792,15 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name):
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry, sentences=None, sub_style="classic",
-             bgm_volume=0.18):
+             bgm_volume=0.18, hook_title=None):
     """合成画面。
     视频素材自动剪辑：按配音句子切镜头、场景切换点就近贴合、每镜头缓慢
     推镜、镜头间 0.3s 淡入淡出；照片保持原有 zoompan 推镜。
     字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。
     bgm_volume 是混音时 BGM 的音量（配音版默认 0.18；纯音乐版传 1.0，
-    让音乐顶上去）。"""
+    让音乐顶上去）。
+    hook_title 是顶部钩子标题（1–2 行）：第一行金字黑底条抓眼球，
+    第二行黑字白底条点好处；不传则沿用老样子“店名 · 行业标签”单行条。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
     sub = restyle_sub(sub, sub_style, workdir)
@@ -2863,10 +2882,21 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         cur = nxt
         cum += segments[j][2]
     vchain = ";".join(parts) + f";[{cur}]"
-    # 标题条（顶部）：店名 · 行业标签
-    title_text = f"{shop} · {ind['tagline']}"
-    vchain += f"{drawtext_filter(title_text, 36, 34, 'white', colors['title'], workdir, 'title.txt')}[vt];"
-    cur = "vt"
+    # 顶部钩子标题：两行，像“好家不是样板间 / 住着舒服才值钱”——
+    # 第一行金字黑底条（大一号）抓眼球，第二行黑字白底条点好处。
+    # 没传钩子时沿用老样子：店名 · 行业标签单行条。
+    if hook_title:
+        y1, fs1 = 36, 42
+        vchain += f"{drawtext_filter(hook_title[0], y1, fs1, '0xF0B429', '0x000000', workdir, 'hook1.txt')}[vt];"
+        cur = "vt"
+        if len(hook_title) > 1:
+            y2 = y1 + fs1 + 2 * 12 + 14
+            vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, 36, '0x1A1A1A', '0xFFFFFF', workdir, 'hook2.txt')}[vt2];")
+            cur = "vt2"
+    else:
+        title_text = f"{shop} · {ind['tagline']}"
+        vchain += f"{drawtext_filter(title_text, 36, 34, 'white', colors['title'], workdir, 'title.txt')}[vt];"
+        cur = "vt"
     if price:
         # 价格条放在字幕下方（字幕底约 y=1000），避免和 3/4 处的字幕重叠。
         vchain += (f"[{cur}]{drawtext_filter(price, 'h-190', 36, 'white', colors['price'], workdir, 'price.txt')}[vp];")
@@ -3244,6 +3274,9 @@ def main():
                     help="删除远端复刻音色（尽力而为，失败不报错）")
     ap.add_argument("--script-file", default="",
                     help="同款脚本：直接用文件里的口播文案，跳过模板/大模型写文案")
+    ap.add_argument("--top-title", default="",
+                    help="顶部钩子标题：自定义内容，两行用换行分开；"
+                         "不填就用 AI 按店铺自动生成")
     ap.add_argument("--decompose", default="",
                     help="一键生同款拆解：抖音视频链接，拆解完打印 JSON 后退出")
     a = ap.parse_args()
@@ -3288,17 +3321,27 @@ def main():
         if not script:
             sys.exit("同款脚本文件是空的")
         titles = template_titles(a.shop, a.industry)
+        hook_title = template_hook_title(a.shop, a.industry)
         print("文案来源：同款脚本（一键生同款）", flush=True)
     else:
-        script, titles = write_script_and_titles(
+        script, titles, hook_title = write_script_and_titles(
             a.shop, a.need, a.industry, a.price, a.address, a.duration)
+    if a.top_title.strip():
+        # 用户自定义顶部标题：两行换行分开，一行也行。
+        custom = [l.strip() for l in a.top_title.splitlines()
+                  if l.strip()][:2]
+        if custom:
+            hook_title = custom
+            print("顶部钩子标题：自定义", flush=True)
     print("口播文案：", script, flush=True)
+    print("顶部钩子标题：", " / ".join(hook_title), flush=True)
     target = a.duration
     print(f"目标时长 {target}s，文案 {len(script)} 字，成片时长按档位保证"
           f"（±2 秒，不够就扩写/调语速重配）", flush=True)
     with open(os.path.join(a.workdir, "titles.json"), "w",
               encoding="utf-8") as f:
-        json.dump({"titles": titles}, f, ensure_ascii=False)
+        json.dump({"titles": titles, "hook_title": hook_title},
+                  f, ensure_ascii=False)
     print("发布标题：", " | ".join(titles), flush=True)
 
     # 字幕样式先定：TTS 写字幕时就要按样式限长（单行），不要事后硬截。
@@ -3418,7 +3461,8 @@ def main():
     bgm = pick_bgm(a.bgm, dur, a.workdir)
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
              a.shop, a.price, a.industry,
-             sentences=sentences, sub_style=used_style)
+             sentences=sentences, sub_style=used_style,
+             hook_title=hook_title)
     # 成片兜底检查：必须有音频轨，否则明确报错。
     r = subprocess.run(
         [FFPROBE, "-v", "error", "-select_streams", "a",
