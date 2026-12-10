@@ -1985,15 +1985,44 @@ def _ass_escape(s):
     return s.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
+# 顶部钩子配色（每次随机一种）：鲜艳色或黑白，不用棕黄的金色。
+# l1/b1 是第一行（抓眼球）的字色/底框色，l2/b2 是第二行（点好处）。
+HOOK_SCHEMES = [
+    {"label": "红底白字", "l1": "0xFFFFFF", "b1": "0xE63946",
+     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
+    {"label": "黑底白字", "l1": "0xFFFFFF", "b1": "0x000000",
+     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
+    {"label": "黑底红字", "l1": "0xFF2D2D", "b1": "0x000000",
+     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
+    {"label": "黄底黑字", "l1": "0x1A1A1A", "b1": "0xFFD60A",
+     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
+    {"label": "蓝底白字", "l1": "0xFFFFFF", "b1": "0x2563EB",
+     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
+]
+
+
+def _strip_punct(text):
+    """字幕显示时去掉标点（，。！？；：、·—…等都不显示），只留文字。"""
+    import unicodedata
+    return "".join(ch for ch in text
+                   if not unicodedata.category(ch).startswith("P"))
+
+
 def split_word_lines(words, max_chars=14):
-    """按句末标点或长度把词切成行，每行是一句字幕。"""
+    """按标点把词切成行，每行是一句/一小句字幕。
+    在句末标点（。！？；）和逗号（，、）处断行，一小句不拦腰切断；
+    只有当一小句本身超过 max_chars 且中间没标点时，才按长度硬切
+    （避免单行超宽溢出画面）。"""
     lines, cur = [], []
     cur_len = 0
     for w in words:
         cur.append(w)
         cur_len += len(w["text"])
-        end_punct = w["text"] and w["text"][-1] in "。！？；"
-        if end_punct or cur_len >= max_chars:
+        last = w["text"][-1] if w["text"] else ""
+        if last in "。！？；，、":
+            lines.append(cur)
+            cur, cur_len = [], 0
+        elif cur_len >= max_chars:
             lines.append(cur)
             cur, cur_len = [], 0
     if cur:
@@ -2016,7 +2045,7 @@ def write_word_ass(words, dur, workdir, colors, max_chars=14,
         "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,Noto Sans CJK SC,{st['fontsize']},&H00FFFF,&HFFFFFF,&H80000000,"
+        f"Style: Default,Noto Sans CJK SC,{st['fontsize']},{st['primary']},{st['secondary']},&H80000000,"
         f"&H00000000,1,0,0,0,100,100,0,0,1,{st['outline']},{st['shadow']},2,10,10,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
@@ -2040,8 +2069,11 @@ def write_word_ass(words, dur, workdir, colors, max_chars=14,
             continue
         parts = []
         for w in line:
+            # 标点不显示，但 \k 时长要留着（空段），不然卡拉 OK 高亮会
+            # 整体提前——逗号那 0.25 秒的停顿也得算进去。
+            txt = _strip_punct(w["text"])
             cs = max(1, int(round((w["end"] - w["start"]) * 100)))
-            parts.append("{\\k%d}%s" % (cs, _ass_escape(w["text"])))
+            parts.append("{\\k%d}%s" % (cs, _ass_escape(txt)))
         events.append(
             f"Dialogue: 0,{fmt_ass_ts(start)},{fmt_ass_ts(end)},Default,,0,0,0,,"
             + "".join(parts))
@@ -2095,8 +2127,10 @@ def write_sentence_srt(text, dur, workdir, max_chars=14):
         ct = t
         for c in chunks:
             cseg = seg * len(c) / ctotal
-            lines.append(f"{n}\n{fmt_ts(ct)} --> {fmt_ts(ct + cseg)}\n{c}\n")
-            n += 1
+            shown = _strip_punct(c)
+            if shown:
+                lines.append(f"{n}\n{fmt_ts(ct)} --> {fmt_ts(ct + cseg)}\n{shown}\n")
+                n += 1
             ct += cseg
         t += seg
     with open(srt, "w", encoding="utf-8") as f:
@@ -2114,7 +2148,10 @@ def sentence_srt_from_words(words, dur, workdir, max_chars=14):
         end = min(line[-1]["end"] + 0.15, dur)
         if end <= start:
             continue
-        spans.append((start, end, "".join(w["text"] for w in line)))
+        text = _strip_punct("".join(w["text"] for w in line))
+        if not text:
+            continue
+        spans.append((start, end, text))
     lines = []
     for i, (start, end, text) in enumerate(spans, 1):
         if i < len(spans):
@@ -2128,27 +2165,28 @@ def sentence_srt_from_words(words, dur, workdir, max_chars=14):
 
 
 # ---------- 字幕样式（4 种，不花哨，只换观感） ----------
-# ASS 颜色是 &HAABBGGRR：黄色 &H00FFFF，白色 &HFFFFFF。
+# ASS 颜色是 &HAABBGGRR：卡拉 OK 已唱部分白色 &H00FFFFFF，未唱部分浅灰
+# &H00C0C0C0（不用黄色，颜色要舒服）。
 # 位置：一律放在画面约 3/4 高度处（720x1280，文字中心约 y=960）：
 # 底部对齐 Alignment=2，MarginV 是字底到画面底边的距离，按字号微调。
-# max_chars：单行最长字数，超长句子切成多个事件，保证只显示一行。
+# max_chars：单行最长字数，按字号算过宽度、保证一行不溢出。
 SUB_STYLES = {
-    "classic": {"label": "经典", "fontsize": 26, "margin_v": 300,
+    "classic": {"label": "经典", "fontsize": 30, "margin_v": 300,
                 "alignment": 2, "border_style": 1, "outline": 2, "shadow": 1,
-                "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-                "back": "&H00000000", "max_chars": 14},
-    "big": {"label": "大字", "fontsize": 36, "margin_v": 285,
+                "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+                "back": "&H00000000", "max_chars": 20},
+    "big": {"label": "大字", "fontsize": 42, "margin_v": 285,
             "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
-            "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-            "back": "&H00000000", "max_chars": 10},
-    "quote": {"label": "金句", "fontsize": 40, "margin_v": 280,
+            "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+            "back": "&H00000000", "max_chars": 14},
+    "quote": {"label": "金句", "fontsize": 46, "margin_v": 280,
               "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
-              "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-              "back": "&H00000000", "max_chars": 12},
-    "boxed": {"label": "黑底", "fontsize": 26, "margin_v": 300,
+              "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+              "back": "&H00000000", "max_chars": 14},
+    "boxed": {"label": "黑底", "fontsize": 30, "margin_v": 300,
               "alignment": 2, "border_style": 3, "outline": 1, "shadow": 1,
-              "primary": "&H00FFFF", "secondary": "&HFFFFFF",
-              "back": "&H80000000", "max_chars": 14},
+              "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+              "back": "&H80000000", "max_chars": 20},
 }
 
 
@@ -2821,8 +2859,8 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。
     bgm_volume 是混音时 BGM 的音量（配音版默认 0.18；纯音乐版传 1.0，
     让音乐顶上去）。
-    hook_title 是顶部钩子标题（1–2 行）：第一行金字黑底条抓眼球，
-    第二行黑字白底条点好处；不传则沿用老样子“店名 · 行业标签”单行条。"""
+    hook_title 是顶部钩子标题（1–2 行）：第一行抓眼球，第二行点好处，
+    配色每次随机（鲜艳色或黑白）；不传则沿用老样子“店名 · 行业标签”单行条。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
     sub = restyle_sub(sub, sub_style, workdir)
@@ -2904,42 +2942,46 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         cur = nxt
         cum += segments[j][2]
     vchain = ";".join(parts) + f";[{cur}]"
-    # 顶部钩子标题：两行，像“好家不是样板间 / 住着舒服才值钱”——
-    # 第一行金字抓眼球，第二行黑字点好处。字号比原来大一圈，按行长
-    # 自适应（行越长字越小，保证不溢出）；对齐（居中/居左）和底框
-    # （半透明毛玻璃/无底框描边）每次随机换，免得每条都一个样；
-    # 有衬线字体文件时用衬线（更像参考图的高级感），没有就用黑体。
-    # 选中的样式写进 hook_style.json，页面上明示这次用的是哪种。
+    # 顶部钩子标题：两行，第一行抓眼球，第二行点好处。字号比原来大一圈，
+    # 按行长自适应（行越长字越小，保证不溢出）；对齐（居中/居左）、底框
+    # （半透明毛玻璃/无底框描边）和配色（鲜艳色或黑白，不用棕黄）每次
+    # 随机换，免得每条都一个样；有衬线字体文件时用衬线（更像参考图的
+    # 高级感），没有就用黑体。选中的样式写进 hook_style.json，页面明示。
     if hook_title:
         import random
         align = random.choice(["center", "left"])
         bg = random.choice(["glass", "naked"])
+        scheme = random.choice(HOOK_SCHEMES)
         hook_font = (SERIF_FONT_FILE if os.path.exists(SERIF_FONT_FILE)
                      else FONT_FILE)
         y1 = 36
         fs1 = max(30, min(56, 660 // max(len(hook_title[0]), 1)))
         box_h = 24 if bg == "glass" else 0
+        l1, b1 = scheme["l1"], scheme["b1"]
+        l2, b2 = scheme["l2"], scheme["b2"]
+        border1 = "0xFFFFFF" if l1 == "0x1A1A1A" else "0x000000"
         if bg == "glass":
-            vchain += f"{drawtext_filter(hook_title[0], y1, fs1, '0xF0B429', '0x000000', workdir, 'hook1.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt];"
+            vchain += f"{drawtext_filter(hook_title[0], y1, fs1, l1, b1, workdir, 'hook1.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt];"
         else:
-            vchain += f"{drawtext_filter(hook_title[0], y1, fs1, '0xF0B429', '0x000000', workdir, 'hook1.txt', box=False, align=align, borderw=3, bordercolor='0x000000', shadowcolor='0x000000', fontfile=hook_font)}[vt];"
+            vchain += f"{drawtext_filter(hook_title[0], y1, fs1, l1, b1, workdir, 'hook1.txt', box=False, align=align, borderw=3, bordercolor=border1, shadowcolor='0x000000', fontfile=hook_font)}[vt];"
         cur = "vt"
         if len(hook_title) > 1:
             y2 = y1 + fs1 + box_h + 16
             fs2 = max(28, min(46, 660 // max(len(hook_title[1]), 1)))
             if bg == "glass":
-                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, '0x1A1A1A', '0xFFFFFF', workdir, 'hook2.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt2];")
+                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, l2, b2, workdir, 'hook2.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt2];")
             else:
-                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, '0x1A1A1A', '0xFFFFFF', workdir, 'hook2.txt', box=False, align=align, borderw=3, bordercolor='0xFFFFFF', shadowcolor='0x000000', fontfile=hook_font)}[vt2];")
+                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, l2, b2, workdir, 'hook2.txt', box=False, align=align, borderw=3, bordercolor='0xFFFFFF', shadowcolor='0x000000', fontfile=hook_font)}[vt2];")
             cur = "vt2"
         with open(os.path.join(workdir, "hook_style.json"), "w",
                   encoding="utf-8") as f:
-            json.dump({"align": align, "bg": bg,
+            json.dump({"align": align, "bg": bg, "scheme": scheme["label"],
                        "font": ("serif" if hook_font == SERIF_FONT_FILE
                                 else "sans"),
                        "label": ("居左" if align == "left" else "居中")
                                 + " · "
-                                + ("半透明底" if bg == "glass" else "无底框")},
+                                + ("半透明底" if bg == "glass" else "无底框")
+                                + " · " + scheme["label"]},
                       f, ensure_ascii=False)
     else:
         title_text = f"{shop} · {ind['tagline']}"
@@ -2959,7 +3001,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     if sub_style == "classic":
         cst = SUB_STYLES["classic"]
         if sub.lower().endswith(".ass"):
-            prim, sec = "&H00FFFF", "&HFFFFFF"
+            prim, sec = cst["primary"], cst["secondary"]
             mv = cst["margin_v"]
             fs, ol, sh = cst["fontsize"], cst["outline"], cst["shadow"]
         else:
