@@ -1172,6 +1172,15 @@ def run_job(jid, params, img_dir, out_path, workdir):
                         sub_style = json.load(f)
                 except Exception:
                     sub_style = {}
+            # 顶部钩子样式（对齐/底框也是每次随机，记入结果/历史）。
+            hook_style = {}
+            tp5 = os.path.join(workdir, "hook_style.json")
+            if os.path.exists(tp5):
+                try:
+                    with open(tp5, encoding="utf-8") as f:
+                        hook_style = json.load(f)
+                except Exception:
+                    hook_style = {}
             # 时长贴合不上的说明（扩写+调语速都兜不住时管线会写明原因）。
             dur_note = tts_info.get("duration_note", "")
             # 画面匹配情况（识图匹配 / 顺序播放），结果页与历史都明示。
@@ -1185,6 +1194,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
                     match_info = {}
             set_job(jid, status="done", progress=100, message="生成完成",
                     titles=titles, hook_title=hook_title,
+                    hook_style=hook_style,
                     tts=tts_info, tts_warn=tts_warn,
                     actual_duration=actual_dur, sub_style=sub_style,
                     duration_note=dur_note, match_info=match_info)

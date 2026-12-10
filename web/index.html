@@ -2902,6 +2902,8 @@ $("go").onclick = async () => {
             : `目标时长 ${j.duration || 30} 秒`)
             + (j.sub_style && j.sub_style.label
               ? ` · 字幕：${j.sub_style.label}` : "")
+            + (j.hook_style && j.hook_style.label
+              ? ` · 顶部：${j.hook_style.label}` : "")
             + (j.match_info && j.match_info.mode === "vision"
               ? ` · 画面已按文案匹配` : "")
             + (j.duration_note ? ` · ${j.duration_note}` : "");

@@ -49,6 +49,10 @@ FFPROBE = _bin("ffprobe")
 PIPER_EXE = os.path.join(BASE, "bin", "piper", "piper.exe")
 FONTS_DIR = os.path.join(BASE, "fonts")
 FONT_FILE = os.path.join(FONTS_DIR, "NotoSansCJK-Bold.ttc")
+# 顶部钩子标题的高级字体：衬线粗体（宋体风格，像“好家不是样板间”那张图）。
+# 文件是可选的依赖（约 7MB，见 fonts/NotoSerifCJKsc-Bold.otf），
+# 没放进来时自动回退到黑体，不报错。
+SERIF_FONT_FILE = os.path.join(FONTS_DIR, "NotoSerifCJKsc-Bold.otf")
 if not os.path.exists(FONT_FILE):
     FONT_FILE = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
     FONTS_DIR = os.path.dirname(FONT_FILE)
@@ -2003,6 +2007,7 @@ def write_word_ass(words, dur, workdir, colors, max_chars=14,
     字幕放在画面约 3/4 高度处（720x1280，MarginV=300，底部对齐），
     每行不超过 max_chars 个字，保证只显示一行。"""
     ass = os.path.join(workdir, "voice.ass")
+    st = SUB_STYLES["classic"]
     header = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n"
         "ScaledBorderAndShadow: yes\n\n"
@@ -2011,8 +2016,8 @@ def write_word_ass(words, dur, workdir, colors, max_chars=14,
         "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        "Style: Default,Noto Sans CJK SC,15,&H00FFFF,&HFFFFFF,&H80000000,"
-        f"&H00000000,1,0,0,0,100,100,0,0,1,2,0,2,10,10,{margin_v},1\n\n"
+        f"Style: Default,Noto Sans CJK SC,{st['fontsize']},&H00FFFF,&HFFFFFF,&H80000000,"
+        f"&H00000000,1,0,0,0,100,100,0,0,1,{st['outline']},{st['shadow']},2,10,10,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
         "Effect, Text\n"
@@ -2128,20 +2133,20 @@ def sentence_srt_from_words(words, dur, workdir, max_chars=14):
 # 底部对齐 Alignment=2，MarginV 是字底到画面底边的距离，按字号微调。
 # max_chars：单行最长字数，超长句子切成多个事件，保证只显示一行。
 SUB_STYLES = {
-    "classic": {"label": "经典", "fontsize": 15, "margin_v": 300,
-                "alignment": 2, "border_style": 1, "outline": 2,
+    "classic": {"label": "经典", "fontsize": 26, "margin_v": 300,
+                "alignment": 2, "border_style": 1, "outline": 2, "shadow": 1,
                 "primary": "&H00FFFF", "secondary": "&HFFFFFF",
                 "back": "&H00000000", "max_chars": 14},
-    "big": {"label": "大字", "fontsize": 26, "margin_v": 285,
-            "alignment": 2, "border_style": 1, "outline": 2,
+    "big": {"label": "大字", "fontsize": 36, "margin_v": 285,
+            "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
             "primary": "&H00FFFF", "secondary": "&HFFFFFF",
             "back": "&H00000000", "max_chars": 10},
-    "quote": {"label": "金句", "fontsize": 30, "margin_v": 280,
-              "alignment": 2, "border_style": 1, "outline": 2,
+    "quote": {"label": "金句", "fontsize": 40, "margin_v": 280,
+              "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
               "primary": "&H00FFFF", "secondary": "&HFFFFFF",
               "back": "&H00000000", "max_chars": 12},
-    "boxed": {"label": "黑底", "fontsize": 15, "margin_v": 300,
-              "alignment": 2, "border_style": 3, "outline": 1,
+    "boxed": {"label": "黑底", "fontsize": 26, "margin_v": 300,
+              "alignment": 2, "border_style": 3, "outline": 1, "shadow": 1,
               "primary": "&H00FFFF", "secondary": "&HFFFFFF",
               "back": "&H80000000", "max_chars": 14},
 }
@@ -2281,7 +2286,7 @@ def restyle_sub(sub, style, workdir):
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Default,Noto Sans CJK SC,{st['fontsize']},"
         f"{st['primary']},{st['secondary']},&H80000000,{st['back']},"
-        f"1,0,0,0,100,100,0,0,{st['border_style']},{st['outline']},0,"
+        f"1,0,0,0,100,100,0,0,{st['border_style']},{st['outline']},{st['shadow']},"
         f"{st['alignment']},10,10,{st['margin_v']},1\n"
     )
     header += (
@@ -2780,14 +2785,31 @@ VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 
 
-def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name):
+def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name,
+                    box=True, box_opacity=0.85, align="center", x_margin=28,
+                    borderw=0, bordercolor="0x000000",
+                    shadowcolor=None, shadowx=2, shadowy=2,
+                    fontfile=None):
+    """drawtext：文字写进文件（中文不怕转义）。
+    box=True 时画底框（box_opacity 是不透明度，0.45 是半透明毛玻璃感）；
+    box=False 时无底框，靠 borderw 描边 + shadow 阴影把字从画面上托出来。
+    align="left" 时居左（x=x_margin），默认居中。"""
     tf = os.path.join(workdir, name)
     with open(tf, "w", encoding="utf-8") as f:
         f.write(text_file)
-    return (f"drawtext=fontfile='{rel(FONT_FILE)}':textfile='{rel(tf)}':"
-            f"fontsize={fontsize}:fontcolor={color}:"
-            f"box=1:boxcolor={box_color}@0.85:boxborderw=12:"
-            f"x=(w-text_w)/2:y={y}")
+    ff = fontfile or FONT_FILE
+    x = "(w-text_w)/2" if align == "center" else str(x_margin)
+    s = (f"drawtext=fontfile='{rel(ff)}':textfile='{rel(tf)}':"
+         f"fontsize={fontsize}:fontcolor={color}:")
+    if box:
+        s += f"box=1:boxcolor={box_color}@{box_opacity}:boxborderw=12:"
+    if borderw:
+        s += f"borderw={borderw}:bordercolor={bordercolor}:"
+    if shadowcolor:
+        s += (f"shadowcolor={shadowcolor}:shadowx={shadowx}:"
+              f"shadowy={shadowy}:")
+    s += f"x={x}:y={y}"
+    return s
 
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
@@ -2883,16 +2905,42 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         cum += segments[j][2]
     vchain = ";".join(parts) + f";[{cur}]"
     # 顶部钩子标题：两行，像“好家不是样板间 / 住着舒服才值钱”——
-    # 第一行金字黑底条（大一号）抓眼球，第二行黑字白底条点好处。
-    # 没传钩子时沿用老样子：店名 · 行业标签单行条。
+    # 第一行金字抓眼球，第二行黑字点好处。字号比原来大一圈，按行长
+    # 自适应（行越长字越小，保证不溢出）；对齐（居中/居左）和底框
+    # （半透明毛玻璃/无底框描边）每次随机换，免得每条都一个样；
+    # 有衬线字体文件时用衬线（更像参考图的高级感），没有就用黑体。
+    # 选中的样式写进 hook_style.json，页面上明示这次用的是哪种。
     if hook_title:
-        y1, fs1 = 36, 42
-        vchain += f"{drawtext_filter(hook_title[0], y1, fs1, '0xF0B429', '0x000000', workdir, 'hook1.txt')}[vt];"
+        import random
+        align = random.choice(["center", "left"])
+        bg = random.choice(["glass", "naked"])
+        hook_font = (SERIF_FONT_FILE if os.path.exists(SERIF_FONT_FILE)
+                     else FONT_FILE)
+        y1 = 36
+        fs1 = max(30, min(56, 660 // max(len(hook_title[0]), 1)))
+        box_h = 24 if bg == "glass" else 0
+        if bg == "glass":
+            vchain += f"{drawtext_filter(hook_title[0], y1, fs1, '0xF0B429', '0x000000', workdir, 'hook1.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt];"
+        else:
+            vchain += f"{drawtext_filter(hook_title[0], y1, fs1, '0xF0B429', '0x000000', workdir, 'hook1.txt', box=False, align=align, borderw=3, bordercolor='0x000000', shadowcolor='0x000000', fontfile=hook_font)}[vt];"
         cur = "vt"
         if len(hook_title) > 1:
-            y2 = y1 + fs1 + 2 * 12 + 14
-            vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, 36, '0x1A1A1A', '0xFFFFFF', workdir, 'hook2.txt')}[vt2];")
+            y2 = y1 + fs1 + box_h + 16
+            fs2 = max(28, min(46, 660 // max(len(hook_title[1]), 1)))
+            if bg == "glass":
+                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, '0x1A1A1A', '0xFFFFFF', workdir, 'hook2.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt2];")
+            else:
+                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, '0x1A1A1A', '0xFFFFFF', workdir, 'hook2.txt', box=False, align=align, borderw=3, bordercolor='0xFFFFFF', shadowcolor='0x000000', fontfile=hook_font)}[vt2];")
             cur = "vt2"
+        with open(os.path.join(workdir, "hook_style.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"align": align, "bg": bg,
+                       "font": ("serif" if hook_font == SERIF_FONT_FILE
+                                else "sans"),
+                       "label": ("居左" if align == "left" else "居中")
+                                + " · "
+                                + ("半透明底" if bg == "glass" else "无底框")},
+                      f, ensure_ascii=False)
     else:
         title_text = f"{shop} · {ind['tagline']}"
         vchain += f"{drawtext_filter(title_text, 36, 34, 'white', colors['title'], workdir, 'title.txt')}[vt];"
@@ -2909,15 +2957,20 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     # 字中心约 y=961，正好是 3/4 处。其余样式已在 .ass 文件里写好，
     # 只强制字体，避免覆盖字号/位置。
     if sub_style == "classic":
+        cst = SUB_STYLES["classic"]
         if sub.lower().endswith(".ass"):
             prim, sec = "&H00FFFF", "&HFFFFFF"
-            mv = SUB_STYLES["classic"]["margin_v"]
+            mv = cst["margin_v"]
+            fs, ol, sh = cst["fontsize"], cst["outline"], cst["shadow"]
         else:
+            # .srt 没有 PlayRes，libass 默认按 384x288 算再放大到 1280，
+            # 这里的 15 放大后约 67px，已经不小，别跟着 .ass 一起加。
             prim, sec = colors["sub"], "&HFFFFFF"
             mv = 65  # .srt 坐标空间是 384x288，65 对应画面约 y=960
-        force = (f"force_style='FontName=Noto Sans CJK SC,FontSize=15,Bold=1,"
+            fs, ol, sh = 15, 2, 0
+        force = (f"force_style='FontName=Noto Sans CJK SC,FontSize={fs},Bold=1,"
                  f"PrimaryColour={prim},SecondaryColour={sec},"
-                 f"OutlineColour=&H80000000,Outline=2,"
+                 f"OutlineColour=&H80000000,Outline={ol},Shadow={sh},"
                  f"MarginV={mv},Alignment=2'")
     else:
         force = "force_style='FontName=Noto Sans CJK SC'"
