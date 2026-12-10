@@ -275,6 +275,7 @@ EDGE_VOICE_STYLES = {
 
 BGM_STYLES = {
     "auto": "AI 配乐",
+    "none": "无 BGM",
     "light": "轻快",
     "calm": "舒缓",
     "lively": "动感",
@@ -3087,12 +3088,12 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name,
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry, sentences=None, sub_style="classic",
-             bgm_volume=0.18, hook_title=None, sub_font="sans"):
+             bgm_volume=0.35, hook_title=None, sub_font="sans"):
     """合成画面。
     视频素材自动剪辑：按配音句子切镜头、场景切换点就近贴合、每镜头缓慢
     推镜、镜头间 0.3s 淡入淡出；照片保持原有 zoompan 推镜。
     字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。
-    bgm_volume 是混音时 BGM 的音量（配音版默认 0.18；纯音乐版传 1.0，
+    bgm_volume 是混音时 BGM 的音量（配音版默认 0.35；纯音乐版传 1.0，
     让音乐顶上去）。
     hook_title 是顶部钩子标题（1–2 行）：第一行抓眼球，第二行点好处，
     字色只留黑/白/金/灰四种、配色每次随机；不传则沿用老样子“店名 · 行业标签”单行条。
@@ -3325,7 +3326,11 @@ def make_collection(items, bgm_style, shop, industry, workdir, out):
     media = [it["image"] for it in items]
     sub = write_collection_srt(items, slot, workdir)
     voice = silence_wav(dur, workdir)
-    bgm = pick_bgm(bgm_style, dur, workdir, industry=industry)
+    if bgm_style == "none":
+        # 无 BGM：合集本身是纯音乐，选“无”就出一条静音视频，方便用户自己配乐
+        bgm = silence_wav(dur, workdir)
+    else:
+        bgm = pick_bgm(bgm_style, dur, workdir, industry=industry)
     assemble(media, voice, sub, bgm, dur, out, workdir,
              shop, "", industry, sentences=None, sub_style="classic",
              bgm_volume=1.0)
@@ -3594,9 +3599,10 @@ def main():
                     choices=list(DURATIONS),
                     help="目标成片时长（秒）：20/30/45/60，文案字数按 4.5 字/秒算")
     ap.add_argument("--bgm", default="auto",
-                    choices=["auto", "light", "calm", "lively", "warm",
-                             "grand", "romantic"],
-                    help="BGM：auto=AI 配乐（默认，豆包按行业/文案挑）")
+                    choices=["auto", "none", "light", "calm", "lively",
+                             "warm", "grand", "romantic"],
+                    help="BGM：auto=AI 配乐（默认，豆包按行业/文案挑）；"
+                         "none=无 BGM，方便自己后期配乐")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", default="成片.mp4")
     ap.add_argument("--workdir", default=".work")
@@ -3809,7 +3815,10 @@ def main():
     # 句子边界（字幕行起止时间 + 文本）：自动剪辑按句子切镜头，
     # 画面匹配按句子文本配镜头。
     sentences = [(s, e, t) for (s, e, t) in sub_line_times(sub)]
-    if a.bgm == "auto":
+    if a.bgm == "none":
+        # 无 BGM：用静音轨代替，成片只有配音，方便用户自己后期配乐
+        bgm = silence_wav(dur, a.workdir)
+    elif a.bgm == "auto":
         bgm, bgm_file = pick_bgm_auto(a.industry, a.need, script, dur,
                                       a.workdir)
         if bgm_file:

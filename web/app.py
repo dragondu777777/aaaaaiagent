@@ -195,9 +195,9 @@ def voice_label(vid):
     except Exception:
         pass
     return vid
-BGM_STYLES = {"auto": "AI 配乐", "light": "轻快", "calm": "舒缓",
-              "lively": "动感", "warm": "温馨", "grand": "大气",
-              "romantic": "浪漫"}
+BGM_STYLES = {"auto": "AI 配乐", "none": "无 BGM", "light": "轻快",
+              "calm": "舒缓", "lively": "动感", "warm": "温馨",
+              "grand": "大气", "romantic": "浪漫"}
 MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp",
               ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
 
