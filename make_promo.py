@@ -57,6 +57,14 @@ SERIF_FONT_FILE = os.path.join(FONTS_DIR, "NotoSerifCJKsc-Bold.otf")
 # 文件是可选的依赖（约 1.4MB，见 fonts/ZCOOLKuaiLe-Regular.ttf），
 # 没放进来时自动回退到黑体，不报错。
 ROUNDED_FONT_FILE = os.path.join(FONTS_DIR, "ZCOOLKuaiLe-Regular.ttf")
+# 下面字幕用的另外三款美观字体（都是免费可商用 OFL，可子集化分发）：
+# 得意黑（窄斜、潮流短视频风）、站酷庆科黄油体（圆润、黄油感）、
+# 霞鹜文楷（书法感、文艺）。文件是可选的依赖，见 fonts/ 下同名文件，
+# 没放进来时自动回退到黑体，不报错。
+DEYI_FONT_FILE = os.path.join(FONTS_DIR, "SmileySans-Oblique.ttf")
+HUANGYOU_FONT_FILE = os.path.join(FONTS_DIR,
+                                  "ZCOOLQingKeHuangYou-Regular.ttf")
+WENKAI_FONT_FILE = os.path.join(FONTS_DIR, "LXGWWenKai-Regular.ttf")
 # 字幕字体选项：key → （字体族名，字体文件）。族名是 libass/fontconfig
 # 认的名字，文件要在 FONTS_DIR 里（subtitles 滤镜的 fontsdir 指过去）。
 # 文件没装进来时自动回退到黑体，不报错。
@@ -64,6 +72,9 @@ SUB_FONTS = {
     "sans": ("Noto Sans CJK SC", FONT_FILE),
     "serif": ("Noto Serif CJK SC", SERIF_FONT_FILE),
     "kuaile": ("ZCOOL KuaiLe", ROUNDED_FONT_FILE),
+    "deyi": ("Smiley Sans Oblique", DEYI_FONT_FILE),
+    "huangyou": ("ZCOOL QingKe HuangYou", HUANGYOU_FONT_FILE),
+    "wenkai": ("LXGW WenKai", WENKAI_FONT_FILE),
 }
 
 
@@ -3072,13 +3083,11 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         align = random.choice(["center", "left"])
         bg = random.choice(["glass", "naked"])
         scheme = random.choice(HOOK_SCHEMES)
-        # 钩子字体每次随机换：黑体、衬线（宋体）、快乐体（圆润活泼），
-        # 没装进来的字体不参与，保证不报错。
+        # 钩子字体每次随机换：黑体、衬线（宋体）。快乐体只给下面的字幕用，
+        # 顶部不用。没装衬线时只用黑体，保证不报错。
         hook_fonts = [(FONT_FILE, "sans")]
         if os.path.exists(SERIF_FONT_FILE):
             hook_fonts.append((SERIF_FONT_FILE, "serif"))
-        if os.path.exists(ROUNDED_FONT_FILE):
-            hook_fonts.append((ROUNDED_FONT_FILE, "kuaile"))
         hook_font, hook_font_label = random.choice(hook_fonts)
         y1 = 48
         fs1 = max(30, min(56, 660 // max(len(hook_title[0]), 1)))
@@ -3487,9 +3496,12 @@ def main():
                     choices=["auto", "classic", "big", "quote", "boxed"],
                     help="字幕样式：auto 每次随机选一种（经典/大字/金句/黑底）")
     ap.add_argument("--sub-font", default="sans",
-                    choices=["sans", "serif", "kuaile"],
-                    help="字幕字体：sans 黑体（默认）、serif 宋体、kuaile 快乐体"
-                         "（圆润活泼；serif/kuaile 需装字体依赖包，否则回退黑体）")
+                    choices=["sans", "serif", "kuaile", "deyi", "huangyou",
+                             "wenkai"],
+                    help="字幕字体：sans 黑体（默认）、serif 宋体、kuaile 快乐体、"
+                         "deyi 得意黑、huangyou 黄油体、wenkai 文楷"
+                         "（serif/kuaile/deyi/huangyou/wenkai 需装字体依赖包，"
+                         "否则回退黑体）")
     ap.add_argument("--preview-voice", default="",
                     help="只生成一段音色试听 mp3，不生成视频")
     ap.add_argument("--preview-out", default="preview.mp3")

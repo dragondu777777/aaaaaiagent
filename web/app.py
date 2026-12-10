@@ -2332,7 +2332,8 @@ class Handler(BaseHTTPRequestHandler):
         if params["sub_style"] not in ("auto", "classic", "big",
                                        "quote", "boxed"):
             params["sub_style"] = "auto"
-        if params["sub_font"] not in ("sans", "serif", "kuaile"):
+        if params["sub_font"] not in ("sans", "serif", "kuaile", "deyi",
+                                      "huangyou", "wenkai"):
             params["sub_font"] = "sans"
         if sub and sub not in params["need"]:
             params["need"] = f"主营{sub}。" + params["need"]
