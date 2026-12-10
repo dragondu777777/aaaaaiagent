@@ -544,7 +544,10 @@
     <div class="card" id="settingsCard">
       <div class="step"><span class="n">3</span><span class="t">音乐和字幕</span></div>
       <div class="mt"><div class="lbl">背景音乐</div>
-      <div class="bgms" id="bgms"></div></div>
+      <div class="bgms" id="bgms"></div>
+      <div class="mt" id="bgmVolRow"><div class="lbl">音乐音量 <span id="bgmVolVal" style="color:var(--brand)">50%</span></div>
+      <input type="range" id="bgmVol" min="0" max="100" value="50" style="width:100%">
+      <div style="font-size:12px;color:var(--faint);margin-top:4px">配音和音乐的相对音量，拉到 0 就是静音；选“无 BGM”时不用调。</div></div></div>
       <div class="mt"><div class="lbl">成片时长</div>
       <div class="seg" id="durSeg">
         <button type="button" data-v="20">20秒</button>
@@ -1171,6 +1174,7 @@ let duration = 30;
 let subStyle = "auto";
 let subFont = "sans";
 let bgm = "auto";
+let bgmVol = 50;
 let previewAudio = null;
 let previewBtn = null;
 
@@ -1261,7 +1265,9 @@ const PLAY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor
 const PAUSE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>';
 const CHECK = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6.5"/></svg>';
 const AV_COLORS = ["#6366f1", "#f59e0b", "#5b8def", "#7c6ff0", "#18a058"];
-const BGM_DESC = {"light": "清新日常", "calm": "舒缓抒情", "lively": "节奏感强"};
+const BGM_DESC = {"auto": "AI 按行业挑", "none": "自己后期配",
+  "light": "清新日常", "calm": "舒缓抒情", "lively": "节奏感强",
+  "warm": "温馨亲切", "grand": "大气沉稳", "romantic": "浪漫柔美"};
 
 /* 行业模板卡：纯 CSS 配色封面，不用外部图片 */
 const TEMPLATES = [
@@ -1546,8 +1552,21 @@ async function init() {
         bgm = c.dataset.b;
         document.querySelectorAll("#bgms .bgm").forEach(x =>
           x.classList.toggle("on", x.dataset.b === bgm));
+        // 选“无 BGM”时音量条没意义，灰掉
+        const row = $("bgmVolRow");
+        if (row) row.style.opacity = bgm === "none" ? "0.4" : "1";
+        const slider = $("bgmVol");
+        if (slider) slider.disabled = bgm === "none";
       };
     });
+
+  // 音乐音量滑条：0–100%，默认 50%
+  const volSlider = $("bgmVol");
+  if (volSlider) volSlider.oninput = () => {
+    bgmVol = parseInt(volSlider.value, 10) || 0;
+    const val = $("bgmVolVal");
+    if (val) val.textContent = bgmVol + "%";
+  };
   } catch (e) {}
 
   document.querySelectorAll("#speedSeg button").forEach(b => {
@@ -2863,6 +2882,7 @@ $("go").onclick = async () => {
   fd.append("voice", voice);
   fd.append("speed", speed);
   fd.append("bgm", bgm);
+  fd.append("bgm_volume", String(bgmVol));
   fd.append("sub_style", subStyle);
   fd.append("sub_font", subFont);
   fd.append("duration", String(duration));

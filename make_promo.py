@@ -3088,13 +3088,13 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name,
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry, sentences=None, sub_style="classic",
-             bgm_volume=0.35, hook_title=None, sub_font="sans"):
+             bgm_volume=0.5, hook_title=None, sub_font="sans"):
     """合成画面。
     视频素材自动剪辑：按配音句子切镜头、场景切换点就近贴合、每镜头缓慢
     推镜、镜头间 0.3s 淡入淡出；照片保持原有 zoompan 推镜。
     字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。
-    bgm_volume 是混音时 BGM 的音量（配音版默认 0.35；纯音乐版传 1.0，
-    让音乐顶上去）。
+    bgm_volume 是混音时 BGM 的音量（配音版默认 0.5，页面滑条 0–100%；
+    纯音乐版传 1.0，让音乐顶上去）。
     hook_title 是顶部钩子标题（1–2 行）：第一行抓眼球，第二行点好处，
     字色只留黑/白/金/灰四种、配色每次随机；不传则沿用老样子“店名 · 行业标签”单行条。
     sub_font 是字幕字体（sans 黑体 / serif 宋体 / kuaile 快乐体），
@@ -3603,6 +3603,9 @@ def main():
                              "warm", "grand", "romantic"],
                     help="BGM：auto=AI 配乐（默认，豆包按行业/文案挑）；"
                          "none=无 BGM，方便自己后期配乐")
+    ap.add_argument("--bgm-volume", type=float, default=0.5,
+                    help="BGM 混音音量 0.0–1.0，默认 0.5（配音版）；"
+                         "0 是静音，1.0 最响")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", default="成片.mp4")
     ap.add_argument("--workdir", default=".work")
@@ -3828,6 +3831,7 @@ def main():
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
              a.shop, a.price, a.industry,
              sentences=sentences, sub_style=used_style,
+             bgm_volume=min(max(a.bgm_volume, 0.0), 1.0),
              hook_title=hook_title, sub_font=a.sub_font)
     # 成片兜底检查：必须有音频轨，否则明确报错。
     r = subprocess.run(

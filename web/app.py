@@ -1087,6 +1087,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--industry", params["industry"], "--price", params["price"],
            "--address", params["address"], "--voice", params["voice"],
            "--speed", str(params["speed"]), "--bgm", params["bgm"],
+           "--bgm-volume", str(params.get("bgm_volume", 50) / 100.0),
            "--duration", str(params.get("duration", 30)),
            "--word-subs", params.get("word_subs", "auto"),
            "--sub-style", params.get("sub_style", "auto"),
@@ -2343,6 +2344,11 @@ class Handler(BaseHTTPRequestHandler):
             params["speed"] = min(max(float(f("speed", "1.0")), 0.7), 1.5)
         except ValueError:
             params["speed"] = 1.0
+        # 音乐音量：页面滑条 0–100%，默认 50%，夹到 0–100 再换算成 0.0–1.0
+        try:
+            params["bgm_volume"] = min(max(int(f("bgm_volume", "50")), 0), 100)
+        except ValueError:
+            params["bgm_volume"] = 50
         # 成片时长：只接受 20/30/45/60 四档，非法值回退 30 秒。
         try:
             params["duration"] = int(f("duration", "30"))
