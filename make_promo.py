@@ -1648,9 +1648,35 @@ def _cosy_err(resp):
         return f"HTTP {resp.status_code}"
 
 
+def _dedupe_words(words):
+    """CosyVoice SSE 去重：同一句的字会在多个事件里重复发（长句音频
+    分多块回传时，每块都带上整句的词），直接 extend 会让同一句在
+    words 里出现很多遍，字幕切行后同一句重叠堆成一堵墙。
+    判重用两把钥匙，任一命中即为重复：(句编号, 句内字位置)——同一
+    句同一个字只应出现一次；(文本, 开始, 结束)——同一个字同一时刻
+    只应出现一次。正常说话里同一个字两次出现至少差 0.1 秒，不会误删。
+    最后按开始时间排好序，保证切行顺序就是朗读顺序。"""
+    seen_struct, seen_time, out = set(), set(), []
+    for w in words:
+        sent, idx = w.get("sent"), w.get("idx")
+        k_struct = (sent, idx) if sent is not None and idx is not None else None
+        k_time = (w.get("text"), w.get("start"), w.get("end"))
+        if k_struct is not None and k_struct in seen_struct:
+            continue
+        if k_time in seen_time:
+            continue
+        if k_struct is not None:
+            seen_struct.add(k_struct)
+        seen_time.add(k_time)
+        out.append(w)
+    out.sort(key=lambda x: (x.get("start", 0.0), x.get("end", 0.0)))
+    return out
+
+
 def _parse_sse_payload(payload):
     """解析一段 SSE data 内容，返回 (音频字节, 词列表, 是否结束)。
-    词：output.sentence.words 里的 {text, begin_time, end_time}（毫秒）。"""
+    词：output.sentence.words 里的 {text, begin_time, end_time}（毫秒）。
+    每个词额外带 sent（句编号）、idx（句内字位置），供去重用。"""
     try:
         obj = json.loads(payload)
     except Exception:
@@ -1668,11 +1694,17 @@ def _parse_sse_payload(payload):
         except Exception:
             audio = b""
     words = []
-    for w in ((out.get("sentence") or {}).get("words") or []):
+    sent_obj = (out.get("sentence") or {})
+    sent_idx = sent_obj.get("index")
+    for w in (sent_obj.get("words") or []):
         try:
-            words.append({"text": w["text"],
-                          "start": w["begin_time"] / 1000.0,
-                          "end": w["end_time"] / 1000.0})
+            wd = {"text": w["text"],
+                  "start": w["begin_time"] / 1000.0,
+                  "end": w["end_time"] / 1000.0}
+            if sent_idx is not None and w.get("begin_index") is not None:
+                wd["sent"] = sent_idx
+                wd["idx"] = w["begin_index"]
+            words.append(wd)
         except Exception:
             pass
     return audio, words, out.get("finish_reason") == "stop"
@@ -1721,6 +1753,7 @@ def _cosy_sse(key, workspace, voice_id, ssml_text, speed):
         words.extend(ws)
     if not audio:
         raise RuntimeError("CosyVoice 流式合成未返回音频")
+    words = _dedupe_words(words)
     return bytes(audio), words
 
 
