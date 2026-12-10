@@ -1,0 +1,257 @@
+{
+ "license": "Mixkit Stock Music License：免费商用、无需署名。曲目来自 Mixkit（mixkit.co），请勿单独转售原文件。",
+ "tracks": [
+  {
+   "file": "calm_1.mp3",
+   "name": "Valley Sunset",
+   "artist": "Alejandro Magaña (A. M.)",
+   "genre": "Ambient",
+   "mood": "calm",
+   "mood_label": "舒缓",
+   "industries": [
+    "建材",
+    "汽修",
+    "服装"
+   ],
+   "secs": 134
+  },
+  {
+   "file": "calm_2.mp3",
+   "name": "Vastness",
+   "artist": "Andrew Ev",
+   "genre": "Ambient",
+   "mood": "calm",
+   "mood_label": "舒缓",
+   "industries": [
+    "建材",
+    "汽修",
+    "服装"
+   ],
+   "secs": 230
+  },
+  {
+   "file": "calm_3.mp3",
+   "name": "Serene View",
+   "artist": "Arulo",
+   "genre": "Chillout",
+   "mood": "calm",
+   "mood_label": "舒缓",
+   "industries": [
+    "建材",
+    "汽修",
+    "服装"
+   ],
+   "secs": 114
+  },
+  {
+   "file": "grand_1.mp3",
+   "name": "Life's a Movie",
+   "artist": "Arulo",
+   "genre": "Film Score",
+   "mood": "grand",
+   "mood_label": "大气",
+   "industries": [
+    "建材",
+    "汽修",
+    "餐饮"
+   ],
+   "secs": 121
+  },
+  {
+   "file": "grand_2.mp3",
+   "name": "A New Life",
+   "artist": "Eugenio Mininni",
+   "genre": "Film Score",
+   "mood": "grand",
+   "mood_label": "大气",
+   "industries": [
+    "建材",
+    "汽修",
+    "餐饮"
+   ],
+   "secs": 99
+  },
+  {
+   "file": "grand_3.mp3",
+   "name": "Silent Descent",
+   "artist": "Eugenio Mininni",
+   "genre": "Film Score",
+   "mood": "grand",
+   "mood_label": "大气",
+   "industries": [
+    "建材",
+    "汽修",
+    "餐饮"
+   ],
+   "secs": 160
+  },
+  {
+   "file": "light_1.mp3",
+   "name": "Close Up",
+   "artist": "Michael Ramir C.",
+   "genre": "Corporate Music",
+   "mood": "light",
+   "mood_label": "轻快",
+   "industries": [
+    "餐饮",
+    "服装",
+    "理发"
+   ],
+   "secs": 95
+  },
+  {
+   "file": "light_2.mp3",
+   "name": "Digital Clouds",
+   "artist": "Alejandro Magaña (A. M.)",
+   "genre": "Chillout",
+   "mood": "light",
+   "mood_label": "轻快",
+   "industries": [
+    "餐饮",
+    "服装",
+    "理发"
+   ],
+   "secs": 101
+  },
+  {
+   "file": "light_3.mp3",
+   "name": "Motivating Mornings",
+   "artist": "Ahjay Stelino",
+   "genre": "Corporate Music",
+   "mood": "light",
+   "mood_label": "轻快",
+   "industries": [
+    "餐饮",
+    "服装",
+    "理发"
+   ],
+   "secs": 96
+  },
+  {
+   "file": "lively_1.mp3",
+   "name": "Trap Electro Vibes",
+   "artist": "Alejandro Magaña (A. M.)",
+   "genre": "Electronic",
+   "mood": "lively",
+   "mood_label": "动感",
+   "industries": [
+    "理发",
+    "服装",
+    "汽修"
+   ],
+   "secs": 116
+  },
+  {
+   "file": "lively_2.mp3",
+   "name": "Games Music",
+   "artist": "Grigoriy Nuzhny",
+   "genre": "Trailer Music",
+   "mood": "lively",
+   "mood_label": "动感",
+   "industries": [
+    "理发",
+    "服装",
+    "汽修"
+   ],
+   "secs": 118
+  },
+  {
+   "file": "lively_3.mp3",
+   "name": "Pop Track 03",
+   "artist": "Lily J",
+   "genre": "Electronic",
+   "mood": "lively",
+   "mood_label": "动感",
+   "industries": [
+    "理发",
+    "服装",
+    "汽修"
+   ],
+   "secs": 97
+  },
+  {
+   "file": "romantic_1.mp3",
+   "name": "Latin Lovers",
+   "artist": "Ahjay Stelino",
+   "genre": "Jazz",
+   "mood": "romantic",
+   "mood_label": "浪漫",
+   "industries": [
+    "服装",
+    "餐饮",
+    "理发"
+   ],
+   "secs": 95
+  },
+  {
+   "file": "romantic_2.mp3",
+   "name": "Beautiful Dream",
+   "artist": "Diego Nava",
+   "genre": "Jazz",
+   "mood": "romantic",
+   "mood_label": "浪漫",
+   "industries": [
+    "服装",
+    "餐饮",
+    "理发"
+   ],
+   "secs": 97
+  },
+  {
+   "file": "romantic_3.mp3",
+   "name": "Skyline",
+   "artist": "Eugenio Mininni",
+   "genre": "Classical",
+   "mood": "romantic",
+   "mood_label": "浪漫",
+   "industries": [
+    "服装",
+    "餐饮",
+    "理发"
+   ],
+   "secs": 206
+  },
+  {
+   "file": "warm_1.mp3",
+   "name": "Dreaming Big",
+   "artist": "Ahjay Stelino",
+   "genre": "Film Score",
+   "mood": "warm",
+   "mood_label": "温馨",
+   "industries": [
+    "餐饮",
+    "服装",
+    "建材"
+   ],
+   "secs": 110
+  },
+  {
+   "file": "warm_2.mp3",
+   "name": "Driving Ambition",
+   "artist": "Ahjay Stelino",
+   "genre": "Film Score",
+   "mood": "warm",
+   "mood_label": "温馨",
+   "industries": [
+    "餐饮",
+    "服装",
+    "建材"
+   ],
+   "secs": 102
+  },
+  {
+   "file": "warm_3.mp3",
+   "name": "Classical vibes 2",
+   "artist": "Grigoriy Nuzhny",
+   "genre": "Film Score",
+   "mood": "warm",
+   "mood_label": "温馨",
+   "industries": [
+    "餐饮",
+    "服装",
+    "建材"
+   ],
+   "secs": 113
+  }
+ ]
+}

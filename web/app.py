@@ -195,7 +195,9 @@ def voice_label(vid):
     except Exception:
         pass
     return vid
-BGM_STYLES = {"light": "轻快", "calm": "舒缓", "lively": "动感"}
+BGM_STYLES = {"auto": "AI 配乐", "light": "轻快", "calm": "舒缓",
+              "lively": "动感", "warm": "温馨", "grand": "大气",
+              "romantic": "浪漫"}
 MEDIA_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp",
               ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
 
@@ -1997,9 +1999,9 @@ class Handler(BaseHTTPRequestHandler):
                     body, self.headers.get("Content-Type", ""))
             except Exception as e:  # noqa
                 return self.send_json({"error": f"上传解析失败：{e}"}, 400)
-            bgm_style = (fields.get("bgm") or "light").strip()
+            bgm_style = (fields.get("bgm") or "auto").strip()
             if bgm_style not in BGM_STYLES:
-                bgm_style = "light"
+                bgm_style = "auto"
             prof = default_profile() or {}
             shop = (fields.get("shop") or "").strip() or prof.get("shop", "")
             industry = ((fields.get("industry") or "").strip()
@@ -2322,7 +2324,7 @@ class Handler(BaseHTTPRequestHandler):
             "price": f("price"),
             "address": (prof or {}).get("location", "") or f("address"),
             "voice": f("voice", "huayan"),
-            "bgm": f("bgm", "light"),
+            "bgm": f("bgm", "auto"),
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
             "sub_style": f("sub_style", "auto"),
             "sub_font": f("sub_font", "sans"),
@@ -2353,7 +2355,7 @@ class Handler(BaseHTTPRequestHandler):
         if params["voice"] not in all_voice_ids():
             params["voice"] = "huayan"
         if params["bgm"] not in BGM_STYLES:
-            params["bgm"] = "light"
+            params["bgm"] = "auto"
         media = [x for x in files if x[0] in ("images", "media")]
         if not params["shop"]:
             return self.send_json(

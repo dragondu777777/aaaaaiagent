@@ -26,6 +26,7 @@ import base64
 import importlib.util
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -273,10 +274,81 @@ EDGE_VOICE_STYLES = {
 }
 
 BGM_STYLES = {
+    "auto": "AI 配乐",
     "light": "轻快",
     "calm": "舒缓",
     "lively": "动感",
+    "warm": "温馨",
+    "grand": "大气",
+    "romantic": "浪漫",
 }
+# 曲库元数据（bgm/bgm.json）：每首曲子的情绪、适配行业。AI 配乐和
+# 无 key 兜底都读它；文件缺失时按文件名前缀推断情绪。
+BGM_META_FILE = os.path.join(BASE, "bgm", "bgm.json")
+
+
+def load_bgm_meta():
+    """读 bgm.json，返回 {"tracks": [...]}；读不到返回空表。"""
+    try:
+        with open(BGM_META_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("tracks"), list):
+            return data
+    except Exception:
+        pass
+    return {"tracks": []}
+
+
+def pick_bgm_auto(industry, need, script, dur, workdir):
+    """AI 配乐：豆包根据行业、需求、文案调子，从曲库里挑一首最搭的。
+    没配豆包 key 或豆包失败时，按行业→情绪映射表兜底，再随机挑一首。
+    返回 (bgm_wav, 选中的曲子文件名)。"""
+    meta = load_bgm_meta()
+    tracks = [t for t in meta.get("tracks", [])
+              if os.path.exists(os.path.join(BASE, "bgm", t.get("file", "")))]
+    if not tracks:
+        # 曲库元数据缺失：退回按情绪随机
+        return pick_bgm("light", dur, workdir), None
+    chosen = None
+    key, endpoint = load_doubao()
+    if key and endpoint:
+        listing = "\n".join(
+            f"- {t['file']}：{t.get('name', '')}，"
+            f"情绪 {t.get('mood_label', t.get('mood', ''))}，"
+            f"适合 {','.join(t.get('industries', []))}"
+            for t in tracks)
+        prompt = (
+            "你是一个短视频配乐师，要给一条本地商家探店视频挑一首背景音乐。\n"
+            f"行业：{industry or '未知'}。商家需求：{need or '无'}。\n"
+            f"口播文案（节选）：{(script or '')[:200]}\n"
+            "可选曲目如下（纯音乐，无人声）：\n" + listing +
+            "\n只返回一个最搭的曲目文件名（比如 light_1.mp3），不要解释、"
+            "不要加别的字。")
+        try:
+            ans = doubao_chat(key, endpoint, [
+                {"role": "user", "content": prompt}], max_tokens=50)
+            ans = (ans or "").strip().strip("`\"'，。")
+            # 只认曲库里真实存在的文件名，防止模型编造
+            hit = [t for t in tracks if t["file"] in ans]
+            if hit:
+                chosen = hit[0]
+        except Exception as e:
+            print(f"AI 配乐失败（{e}），改用行业映射兜底", flush=True)
+    if chosen is None:
+        # 规则兜底：行业→情绪，情绪内随机一首
+        mood_map = {"餐饮": "warm", "理发": "lively", "服装": "romantic",
+                    "建材": "grand", "汽修": "grand"}
+        mood = mood_map.get((industry or "").split("/")[0], "light")
+        pool = [t for t in tracks if t.get("mood") == mood] or tracks
+        chosen = random.choice(pool)
+    src = os.path.join(BASE, "bgm", chosen["file"])
+    out = os.path.join(workdir, "bgm.wav")
+    run([FFMPEG, "-y", "-stream_loop", "-1", "-i", rel(src),
+         "-t", f"{dur:.2f}",
+         "-af", f"afade=t=out:st={max(dur-1.5,0):.2f}:d=1.5,volume=0.5",
+         "-ar", "44100", rel(out)])
+    return out, chosen["file"]
+
 
 # ---------- 阿里云 CosyVoice（在线配音，中文自然；失败自动回退） ----------
 # 依据：阿里云百炼官方文档——CosyVoice HTTP API（非实时语音合成）、
@@ -2920,7 +2992,14 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
 
 
 # ---------- BGM ----------
-def pick_bgm(style, dur, workdir):
+def pick_bgm(style, dur, workdir, industry=None):
+    """按情绪挑一首 BGM：同情绪下每次随机换一首，不再总放第一首。
+    style 是 auto 时按行业→情绪映射表挑（不调豆包；要豆包挑用
+    pick_bgm_auto，素材库主流程就是这么走的）。"""
+    if style == "auto":
+        mood_map = {"餐饮": "warm", "理发": "lively", "服装": "romantic",
+                    "建材": "grand", "汽修": "grand"}
+        style = mood_map.get((industry or "").split("/")[0], "light")
     bgm_dir = os.path.join(BASE, "bgm")
     cands = []
     if os.path.isdir(bgm_dir):
@@ -2928,7 +3007,8 @@ def pick_bgm(style, dur, workdir):
                        if f.startswith(style + "_")
                        and f.lower().endswith((".mp3", ".wav", ".m4a")))
     if cands:
-        src = os.path.join(bgm_dir, cands[0])
+        import random
+        src = os.path.join(bgm_dir, random.choice(cands))
         out = os.path.join(workdir, "bgm.wav")
         run([FFMPEG, "-y", "-stream_loop", "-1", "-i", rel(src),
              "-t", f"{dur:.2f}",
@@ -2947,6 +3027,12 @@ def synth_bgm(style, dur, workdir):
                  (196.00, 246.94, 392.00), (164.81, 220.00, 329.63)],
         "lively": [(293.66, 369.99, 440.00), (246.94, 293.66, 440.00),
                    (220.00, 277.18, 440.00), (196.00, 246.94, 392.00)],
+        "warm": [(261.63, 329.63, 392.00), (220.00, 277.18, 329.63),
+                 (196.00, 246.94, 329.63), (220.00, 261.63, 392.00)],
+        "grand": [(196.00, 246.94, 293.66), (174.61, 220.00, 261.63),
+                  (146.83, 196.00, 246.94), (164.81, 207.65, 246.94)],
+        "romantic": [(246.94, 293.66, 369.99), (220.00, 277.18, 329.63),
+                     (196.00, 246.94, 293.66), (220.00, 261.63, 329.63)],
     }
     chords = progressions.get(style, progressions["light"])
     bgm = os.path.join(workdir, "bgm.wav")
@@ -3239,7 +3325,7 @@ def make_collection(items, bgm_style, shop, industry, workdir, out):
     media = [it["image"] for it in items]
     sub = write_collection_srt(items, slot, workdir)
     voice = silence_wav(dur, workdir)
-    bgm = pick_bgm(bgm_style, dur, workdir)
+    bgm = pick_bgm(bgm_style, dur, workdir, industry=industry)
     assemble(media, voice, sub, bgm, dur, out, workdir,
              shop, "", industry, sentences=None, sub_style="classic",
              bgm_volume=1.0)
@@ -3507,7 +3593,10 @@ def main():
     ap.add_argument("--duration", type=int, default=30,
                     choices=list(DURATIONS),
                     help="目标成片时长（秒）：20/30/45/60，文案字数按 4.5 字/秒算")
-    ap.add_argument("--bgm", default="light")
+    ap.add_argument("--bgm", default="auto",
+                    choices=["auto", "light", "calm", "lively", "warm",
+                             "grand", "romantic"],
+                    help="BGM：auto=AI 配乐（默认，豆包按行业/文案挑）")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", default="成片.mp4")
     ap.add_argument("--workdir", default=".work")
@@ -3720,7 +3809,13 @@ def main():
     # 句子边界（字幕行起止时间 + 文本）：自动剪辑按句子切镜头，
     # 画面匹配按句子文本配镜头。
     sentences = [(s, e, t) for (s, e, t) in sub_line_times(sub)]
-    bgm = pick_bgm(a.bgm, dur, a.workdir)
+    if a.bgm == "auto":
+        bgm, bgm_file = pick_bgm_auto(a.industry, a.need, script, dur,
+                                      a.workdir)
+        if bgm_file:
+            print(f"AI 配乐：{bgm_file}", flush=True)
+    else:
+        bgm = pick_bgm(a.bgm, dur, a.workdir)
     assemble(media, wav, sub, bgm, dur, a.out, a.workdir,
              a.shop, a.price, a.industry,
              sentences=sentences, sub_style=used_style,
