@@ -1481,7 +1481,9 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
         f"结构：{structure}。"
         + style_note +
         "硬性要求：只能使用下面给出的信息，禁止编造价格、优惠、地址、"
-        "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。\n\n"
+        "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。"
+        f"店名「{shop}」是完整名称，写进文案时保持它完整出现，不要把它"
+        "拆成两半、不要在店名中间断句或加标点。\n\n"
         + "\n".join(facts)
         + "\n\n另外给出3个发布标题，每个不超过20字。"
           "再给出视频顶部钩子标题，分两行：第一行一句反差或悬念式短句"
@@ -2011,9 +2013,10 @@ def _ass_escape(s):
 # 金色要是金色、不能是黄色（不用亮黄 0xFFD60A 那种）；底框只用
 # 半透明黑/白（0.45 不透明度），不要红底黑底蓝底那种实色底框。
 # l1/b1 是第一行（抓眼球）的字色/底框色，l2/b2 是第二行（点好处）。
+# “金字”是金白各一半：第一行金色、第二行白色，都配黑底。
 HOOK_SCHEMES = [
     {"label": "金字", "l1": "0xFFB800", "b1": "0x000000",
-     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
+     "l2": "0xFFFFFF", "b2": "0x000000"},
     {"label": "白字", "l1": "0xFFFFFF", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
     {"label": "黑字", "l1": "0x1A1A1A", "b1": "0xFFFFFF",
@@ -2030,13 +2033,65 @@ def _strip_punct(text):
                    if not unicodedata.category(ch).startswith("P"))
 
 
-def split_word_lines(words, max_chars=14, gap=0.5):
+def _merge_shop_name(words, shop):
+    """店名在字幕里不可拆：把词流里店名出现的每处拼成一个词单元。
+    CosyVoice/Edge 会把店名拆成多个字/词，直接按字数硬切行时容易把
+    店名从中间劈开（比如“俏厨娘”一行、“劈柴院”下一行）。先把店名那
+    几段词合并成一个单元（起止时间取首尾词的时间），断行只在词与词
+    之间发生，店名就不会被拆开。店名为空、或全文里没出现，就原样返回。
+    个别词横跨店名边界时（词里既有店名又有别的字），整个词并进单元，
+    单元会比店名略长一点，但店名本身一定完整。"""
+    if not shop or not words:
+        return words
+    full = "".join(w["text"] for w in words)
+    if shop not in full:
+        return words
+    spans = []
+    pos = 0
+    for w in words:
+        n = len(w["text"])
+        spans.append((pos, pos + n))
+        pos += n
+    occ = []
+    start = 0
+    while True:
+        j = full.find(shop, start)
+        if j < 0:
+            break
+        occ.append((j, j + len(shop)))
+        start = j + len(shop)
+    in_shop = [False] * len(words)
+    for (s, e) in occ:
+        for k, (ws, we) in enumerate(spans):
+            if ws < e and we > s:
+                in_shop[k] = True
+    out = []
+    i = 0
+    while i < len(words):
+        if not in_shop[i]:
+            out.append(words[i])
+            i += 1
+            continue
+        j = i
+        while j < len(words) and in_shop[j]:
+            j += 1
+        group = words[i:j]
+        out.append({"text": "".join(w["text"] for w in group),
+                    "start": group[0]["start"],
+                    "end": group[-1]["end"]})
+        i = j
+    return out
+
+
+def split_word_lines(words, max_chars=14, gap=0.5, shop=None):
     """按标点/停顿把词切成行，每行是一句/一小句字幕。
     在句末标点（。！？；）和逗号（，、）处断行；冒号、省略号、破折号
     （：…—）也断行——文案句子之间只要有标点就断开；词与词之间停顿超过
     gap 秒（一般是句与句之间的换气）也断行——词里没标点时也靠停顿
     断句，免得两句并成一行一块出；只有当一小句本身超过 max_chars
-    且中间没断点时，才按长度硬切（避免单行超宽溢出画面）。"""
+    且中间没断点时，才按长度硬切（避免单行超宽溢出画面）。
+    shop 是店名：先把店名拼成一个不可拆的词单元，硬切不会把它劈开。"""
+    words = _merge_shop_name(words, shop)
     lines, cur = [], []
     cur_len = 0
     prev_end = None
@@ -2066,7 +2121,7 @@ def split_word_lines(words, max_chars=14, gap=0.5):
 
 
 def write_plain_ass(words, dur, workdir, colors, max_chars=14,
-                    margin_v=300, fontname="Noto Sans CJK SC"):
+                    margin_v=300, fontname="Noto Sans CJK SC", shop=None):
     """整行字幕（ASS，无卡拉 OK）：每行是一句/一小句，整行同时出现、
     同时消失，不逐词变色——卡拉 OK 一直没生效，干脆不要，字体样式
     本身做舒服（白字、深描边、阴影）就够了。
@@ -2090,7 +2145,7 @@ def write_plain_ass(words, dur, workdir, colors, max_chars=14,
     )
     events = []
     spans = []
-    for line in split_word_lines(words, max_chars=max_chars):
+    for line in split_word_lines(words, max_chars=max_chars, shop=shop):
         start = max(line[0]["start"] - 0.05, 0.0)
         end = min(line[-1]["end"] + 0.15, dur)
         if end <= start:
@@ -2115,9 +2170,26 @@ def write_plain_ass(words, dur, workdir, colors, max_chars=14,
     return ass
 
 
-def _chunk_text(text, max_chars):
+def _safe_cut(c, cut_at, shop):
+    """硬切点别落在店名内部：落在店名里就挪到店名前（店名在开头就挪到
+    店名后），保证店名不被劈开。店名比切点还长时没法挪，原样返回。"""
+    if not shop or len(shop) > cut_at:
+        return cut_at
+    j = c.find(shop)
+    while j >= 0:
+        if j < cut_at < j + len(shop):
+            if j > 0:
+                return j
+            nxt = j + len(shop)
+            return nxt if nxt < len(c) else cut_at
+        j = c.find(shop, j + 1)
+    return cut_at
+
+
+def _chunk_text(text, max_chars, shop=None):
     """把一段文字切成每段不超过 max_chars 字的块（保证字幕只显示一行）：
-    先按标点断句，短句累进拼块；单个分句超长时按字硬切。"""
+    先按标点断句，短句累进拼块；单个分句超长时按字硬切。
+    shop 是店名：硬切点落在店名内部时挪开，店名不拆。"""
     if len(text) <= max_chars:
         return [text]
     clauses = re.split(r"(?<=[，。；、！？：…—])", text)
@@ -2132,7 +2204,8 @@ def _chunk_text(text, max_chars):
             chunks.append(cur)
             cur = ""
         while len(c) > max_chars:
-            cut, rest = c[:max_chars], c[max_chars:]
+            cut_at = _safe_cut(c, max_chars, shop)
+            cut, rest = c[:cut_at], c[cut_at:]
             # 别把标点孤零零留在下一块开头：挪到上一块末尾。
             while rest and rest[0] in "，。；、！？：…—":
                 cut += rest[0]
@@ -2145,7 +2218,7 @@ def _chunk_text(text, max_chars):
     return chunks or [text]
 
 
-def write_sentence_srt(text, dur, workdir, max_chars=14):
+def write_sentence_srt(text, dur, workdir, max_chars=14, shop=None):
     """整句字幕（SRT）：按句子均分时长，Piper 模式的回退方案。
     超长句子按 max_chars 切成多个事件，每行只显示一行。"""
     srt = os.path.join(workdir, "voice.srt")
@@ -2155,7 +2228,7 @@ def write_sentence_srt(text, dur, workdir, max_chars=14):
     n = 1
     for s in sents:
         seg = dur * len(s) / total
-        chunks = _chunk_text(s, max_chars)
+        chunks = _chunk_text(s, max_chars, shop=shop)
         ctotal = sum(len(c) for c in chunks) or 1
         ct = t
         for c in chunks:
@@ -2171,12 +2244,12 @@ def write_sentence_srt(text, dur, workdir, max_chars=14):
     return srt
 
 
-def sentence_srt_from_words(words, dur, workdir, max_chars=14):
+def sentence_srt_from_words(words, dur, workdir, max_chars=14, shop=None):
     """Edge 有词级时间戳时，整句字幕也按真实时间切（不用均分）。
     每行结束钳到下一行开始，和逐词 ASS 一样避免两行同时在屏上。"""
     srt = os.path.join(workdir, "voice.srt")
     spans = []
-    for line in split_word_lines(words, max_chars=max_chars):
+    for line in split_word_lines(words, max_chars=max_chars, shop=shop):
         start = max(line[0]["start"] - 0.05, 0.0)
         end = min(line[-1]["end"] + 0.15, dur)
         if end <= start:
@@ -2340,7 +2413,7 @@ def _quote_event(raw, plain, start, end, max_chars):
     return ks, min(ke, end), raw_q
 
 
-def restyle_sub(sub, style, workdir, fontname="Noto Sans CJK SC"):
+def restyle_sub(sub, style, workdir, fontname="Noto Sans CJK SC", shop=None):
     """非经典样式时，把字幕重写成带该样式的 .ass（逐词高亮保留）。
     经典样式直接返回原文件（write_plain_ass 已按经典样式写好位置/行长）。
     金句样式：不再叠加中屏大字层，每行只显示提取出的金句短语一行。"""
@@ -2382,7 +2455,7 @@ def restyle_sub(sub, style, workdir, fontname="Noto Sans CJK SC"):
             continue
         if "{" not in raw and len(plain) > max_chars:
             # 整句字幕超长：按字数切块，时间按字数比例分
-            chunks = _chunk_text(plain, max_chars)
+            chunks = _chunk_text(plain, max_chars, shop=shop)
             ctotal = sum(len(c) for c in chunks) or 1
             ct = start
             for c in chunks:
@@ -2740,7 +2813,7 @@ def piper_tts(text, voice, speed, workdir):
 
 
 def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
-        sub_font="sans"):
+        sub_font="sans", shop=None):
     """配音总入口。返回 (wav, 字幕路径, 时长, info)。
     优先级：CosyVoice（已配 key 时）→ Edge → Piper；任一环节失败都
     自动回退下一后端，并在 info['note'] 写明实际用的后端/音色，不静默。
@@ -2758,15 +2831,16 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
             if words and word_subs != "off":
                 sub = write_plain_ass(words, dur, workdir, None,
                                      max_chars=max_chars,
-                                     fontname=resolve_sub_font(sub_font))
+                                     fontname=resolve_sub_font(sub_font),
+                                     shop=shop)
                 base = f"CosyVoice 配音（{label}），字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
-                                              max_chars=max_chars)
+                                              max_chars=max_chars, shop=shop)
                 base = f"CosyVoice 配音（{label}），整句字幕"
             else:
                 sub = write_sentence_srt(plain, dur, workdir,
-                                         max_chars=max_chars)
+                                         max_chars=max_chars, shop=shop)
                 base = (f"CosyVoice 配音（{label}），"
                         "词级时间戳缺失，改用整句字幕")
             info["note"] = "；".join(notes + [base]) if notes else base
@@ -2783,16 +2857,17 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
             if words and word_subs != "off":
                 sub = write_plain_ass(words, dur, workdir, None,
                                      max_chars=max_chars,
-                                     fontname=resolve_sub_font(sub_font))
+                                     fontname=resolve_sub_font(sub_font),
+                                     shop=shop)
                 base = "Edge 配音，字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
-                                              max_chars=max_chars)
+                                              max_chars=max_chars, shop=shop)
                 base = "Edge 配音，整句字幕（按词级时间切句）"
             else:
                 # 有音频、没词级时间戳：音频照用，字幕改整句，不回退 Piper。
                 sub = write_sentence_srt(plain, dur, workdir,
-                                         max_chars=max_chars)
+                                         max_chars=max_chars, shop=shop)
                 base = "Edge 配音成功，词级时间戳缺失，改用整句字幕"
             info["note"] = "；".join(notes + [base]) if notes else base
             return wav, sub, dur, info
@@ -2803,7 +2878,8 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
             voice = "huayan"
     # Piper 失败直接抛错：不要出一条无声成片，调用方会把原因写进日志/页面。
     wav, dur = piper_tts(plain, voice, speed, workdir)
-    sub = write_sentence_srt(plain, dur, workdir, max_chars=max_chars)
+    sub = write_sentence_srt(plain, dur, workdir, max_chars=max_chars,
+                             shop=shop)
     info.update(backend="piper", voice=voice)
     base = "Piper 离线配音，整句字幕"
     info["note"] = "；".join(notes + [base]) if notes else base
@@ -2906,7 +2982,8 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
     sub_fontname = resolve_sub_font(sub_font)
-    sub = restyle_sub(sub, sub_style, workdir, fontname=sub_fontname)
+    sub = restyle_sub(sub, sub_style, workdir, fontname=sub_fontname,
+                      shop=shop)
     per = dur / len(media)
     # 句子统一成 (start, end, text)：老调用只传 (start, end) 时文本为空，
     # 匹配不到关键词就按原顺序播，不报错。
@@ -3008,7 +3085,9 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         box_h = 24 if bg == "glass" else 0
         l1, b1 = scheme["l1"], scheme["b1"]
         l2, b2 = scheme["l2"], scheme["b2"]
+        # 无底框时描边要和字色反色才看得清：黑字配白边，其他配黑边。
         border1 = "0xFFFFFF" if l1 == "0x1A1A1A" else "0x000000"
+        border2 = "0xFFFFFF" if l2 == "0x1A1A1A" else "0x000000"
         if bg == "glass":
             vchain += f"{drawtext_filter(hook_title[0], y1, fs1, l1, b1, workdir, 'hook1.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt];"
         else:
@@ -3020,7 +3099,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
             if bg == "glass":
                 vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, l2, b2, workdir, 'hook2.txt', box_opacity=0.45, align=align, fontfile=hook_font)}[vt2];")
             else:
-                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, l2, b2, workdir, 'hook2.txt', box=False, align=align, borderw=3, bordercolor='0xFFFFFF', shadowcolor='0x000000', fontfile=hook_font)}[vt2];")
+                vchain += (f"[{cur}]{drawtext_filter(hook_title[1], y2, fs2, l2, b2, workdir, 'hook2.txt', box=False, align=align, borderw=3, bordercolor=border2, shadowcolor='0x000000', fontfile=hook_font)}[vt2];")
             cur = "vt2"
         with open(os.path.join(workdir, "hook_style.json"), "w",
                   encoding="utf-8") as f:
@@ -3506,7 +3585,7 @@ def main():
     def _do_tts(text, speed):
         return tts(text, a.voice, speed, a.workdir,
                    word_subs=a.word_subs, max_chars=st["max_chars"],
-                   sub_font=a.sub_font)
+                   sub_font=a.sub_font, shop=a.shop)
 
     try:
         wav, sub, dur, tts_info = _do_tts(script, a.speed)
