@@ -2009,7 +2009,8 @@ def _strip_punct(text):
 
 def split_word_lines(words, max_chars=14, gap=0.5):
     """按标点/停顿把词切成行，每行是一句/一小句字幕。
-    在句末标点（。！？；）和逗号（，、）处断行；词与词之间停顿超过
+    在句末标点（。！？；）和逗号（，、）处断行；冒号、省略号、破折号
+    （：…—）也断行——文案句子之间只要有标点就断开；词与词之间停顿超过
     gap 秒（一般是句与句之间的换气）也断行——词里没标点时也靠停顿
     断句，免得两句并成一行一块出；只有当一小句本身超过 max_chars
     且中间没断点时，才按长度硬切（避免单行超宽溢出画面）。"""
@@ -2020,10 +2021,16 @@ def split_word_lines(words, max_chars=14, gap=0.5):
         if prev_end is not None and cur and w["start"] - prev_end > gap:
             lines.append(cur)
             cur, cur_len = [], 0
+        # 纯标点词（比如省略号的第二个 …）刚断过行、当前行为空时，
+        # 并到上一行末尾，别让它自己单独成一行。
+        if not cur and lines and w["text"] and not _strip_punct(w["text"]):
+            lines[-1].append(w)
+            prev_end = w["end"]
+            continue
         cur.append(w)
         cur_len += len(w["text"])
         last = w["text"][-1] if w["text"] else ""
-        if last in "。！？；，、":
+        if last in "。！？；，、：…—":
             lines.append(cur)
             cur, cur_len = [], 0
         elif cur_len >= max_chars:
@@ -2090,7 +2097,7 @@ def _chunk_text(text, max_chars):
     先按标点断句，短句累进拼块；单个分句超长时按字硬切。"""
     if len(text) <= max_chars:
         return [text]
-    clauses = re.split(r"(?<=[，。；、！？])", text)
+    clauses = re.split(r"(?<=[，。；、！？：…—])", text)
     chunks, cur = [], ""
     for c in clauses:
         if not c:
@@ -2104,7 +2111,7 @@ def _chunk_text(text, max_chars):
         while len(c) > max_chars:
             cut, rest = c[:max_chars], c[max_chars:]
             # 别把标点孤零零留在下一块开头：挪到上一块末尾。
-            while rest and rest[0] in "，。；、！？：":
+            while rest and rest[0] in "，。；、！？：…—":
                 cut += rest[0]
                 rest = rest[1:]
             chunks.append(cut)
@@ -2172,24 +2179,28 @@ def sentence_srt_from_words(words, dur, workdir, max_chars=14):
 # 靠深描边 + 阴影从画面上托出来，颜色舒服不刺眼。
 # 位置：一律放在画面约 3/4 高度处（720x1280，文字中心约 y=960）：
 # 底部对齐 Alignment=2，MarginV 是字底到画面底边的距离，按字号微调。
-# max_chars：单行最长字数，按字号算过宽度、保证一行不溢出。
+# 字号按参考图（“好家不是样板间”那张）调大：经典就是参考图那样子——
+# 大白字、粗描边、无底框，10 个字占约 2/3 屏宽。实测：字号 72 时 10 字
+# 占 69% 屏宽，字号 44 时只占 43%（太小）；经典取 68，约 66%，
+# 接近参考图和原来 SRT 回退的字号。max_chars 按字宽算过，
+# 保证一行 advance 不超过 700px、不溢出画面。
 SUB_STYLES = {
-    "classic": {"label": "经典", "fontsize": 30, "margin_v": 300,
-                "alignment": 2, "border_style": 1, "outline": 2, "shadow": 1,
+    "classic": {"label": "经典", "fontsize": 68, "margin_v": 285,
+                "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
                 "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
-                "back": "&H00000000", "max_chars": 20},
-    "big": {"label": "大字", "fontsize": 42, "margin_v": 285,
+                "back": "&H00000000", "max_chars": 10},
+    "big": {"label": "大字", "fontsize": 76, "margin_v": 280,
             "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
             "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
-            "back": "&H00000000", "max_chars": 14},
-    "quote": {"label": "金句", "fontsize": 46, "margin_v": 280,
+            "back": "&H00000000", "max_chars": 9},
+    "quote": {"label": "金句", "fontsize": 80, "margin_v": 280,
               "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
               "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
-              "back": "&H00000000", "max_chars": 14},
-    "boxed": {"label": "黑底", "fontsize": 30, "margin_v": 300,
+              "back": "&H00000000", "max_chars": 8},
+    "boxed": {"label": "黑底", "fontsize": 68, "margin_v": 285,
               "alignment": 2, "border_style": 3, "outline": 1, "shadow": 1,
               "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
-              "back": "&H80000000", "max_chars": 20},
+              "back": "&H80000000", "max_chars": 10},
 }
 
 
@@ -2957,7 +2968,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         scheme = random.choice(HOOK_SCHEMES)
         hook_font = (SERIF_FONT_FILE if os.path.exists(SERIF_FONT_FILE)
                      else FONT_FILE)
-        y1 = 36
+        y1 = 48
         fs1 = max(30, min(56, 660 // max(len(hook_title[0]), 1)))
         box_h = 24 if bg == "glass" else 0
         l1, b1 = scheme["l1"], scheme["b1"]
@@ -3009,10 +3020,11 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
             fs, ol, sh = cst["fontsize"], cst["outline"], cst["shadow"]
         else:
             # .srt 没有 PlayRes，libass 默认按 384x288 算再放大到 1280，
-            # 这里的 15 放大后约 67px，已经不小，别跟着 .ass 一起加。
+            # 所有尺寸都要除以 1280/288 ≈ 4.44：字号 68/4.44 ≈ 15，
+            # 描边 3/4.44 ≈ 1（再小就没了），阴影直接不要。
             prim, sec = colors["sub"], "&HFFFFFF"
             mv = 65  # .srt 坐标空间是 384x288，65 对应画面约 y=960
-            fs, ol, sh = 15, 2, 0
+            fs, ol, sh = 15, 1, 0
         force = (f"force_style='FontName=Noto Sans CJK SC,FontSize={fs},Bold=1,"
                  f"PrimaryColour={prim},SecondaryColour={sec},"
                  f"OutlineColour=&H80000000,Outline={ol},Shadow={sh},"
