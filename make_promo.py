@@ -354,17 +354,26 @@ def load_doubao():
 
 def doubao_chat(key, endpoint, messages, max_tokens=4000):
     """调豆包 Chat Completions（OpenAI 兼容），返回 message.content 文本。
-    messages 里可含 image_url（base64 data URL）做视觉理解。"""
+    messages 里可含 image_url（base64 data URL）做视觉理解。
+    网络异常（超时/断连）重试一次，仍失败再报错。"""
     import requests
+    import time
     body = {"model": endpoint, "messages": messages,
             "temperature": 0.3, "max_tokens": max_tokens}
-    try:
-        r = requests.post(DOUBAO_BASE + "/chat/completions",
-                          headers={"Content-Type": "application/json",
-                                   "Authorization": f"Bearer {key}"},
-                          json=body, timeout=DOUBAO_TIMEOUT)
-    except Exception as e:
-        raise RuntimeError(f"豆包调用失败（网络）：{e}")
+    r = None
+    for attempt in (1, 2):
+        try:
+            r = requests.post(DOUBAO_BASE + "/chat/completions",
+                              headers={"Content-Type": "application/json",
+                                       "Authorization": f"Bearer {key}"},
+                              json=body, timeout=DOUBAO_TIMEOUT)
+            break
+        except Exception as e:
+            if attempt == 1:
+                print("豆包调用超时/网络异常，5 秒后重试一次…", flush=True)
+                time.sleep(5)
+                continue
+            raise RuntimeError(f"豆包调用失败（网络）：{e}")
     if r.status_code != 200:
         raise RuntimeError(f"豆包调用失败（{r.status_code}）："
                            + r.text[:300])
