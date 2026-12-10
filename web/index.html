@@ -543,9 +543,7 @@
     </div>
     <div class="card" id="settingsCard">
       <div class="step"><span class="n">3</span><span class="t">音乐和字幕</span></div>
-      <div class="mt"><label style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub)">
-        <input type="checkbox" id="wordSubs" checked style="width:17px;height:17px;accent-color:var(--brand)">
-        逐词字幕（字跟着声音一个一个变亮；在线音色效果最好）</label></div>      <div class="mt"><div class="lbl">背景音乐</div>
+      <div class="mt"><div class="lbl">背景音乐</div>
       <div class="bgms" id="bgms"></div></div>
       <div class="mt"><div class="lbl">成片时长</div>
       <div class="seg" id="durSeg">
@@ -2853,7 +2851,6 @@ $("go").onclick = async () => {
   fd.append("voice", voice);
   fd.append("speed", speed);
   fd.append("bgm", bgm);
-  fd.append("word_subs", $("wordSubs").checked ? "on" : "off");
   fd.append("sub_style", subStyle);
   fd.append("duration", String(duration));
   fd.append("top_title", $("topTitle").value.trim());

@@ -1693,7 +1693,7 @@ def _dedupe_words(words):
 
 
 def _words_match_text(words, text, dur):
-    """词级时间戳是否可信，不可信就别用它写逐词字幕，改用整句字幕。
+    """词级时间戳是否可信，不可信就别用它写字幕，改用整句字幕。
     校验两点：拼出的文本去掉标点空格后必须等于原文（重复投递去重后
     仍对不上、或漏了词，都会在这里露馅）；时间必须单调递增且落在
     音频时长内（有的后端时间戳按句从零算，排出来句子会搅在一起）。"""
@@ -1860,7 +1860,7 @@ def cosyvoice_tts(text, voice_id, speed, workdir):
     dur = probe_duration(wav)
     words = [w for w in words if w["start"] < dur]
     if words and not _words_match_text(words, text, dur):
-        # 词级时间戳不可信（重复、漏词或时间错位）时别硬用逐词字幕，
+        # 词级时间戳不可信（重复、漏词或时间错位）时别硬用字幕，
         # 否则字幕会缺句、串句；音频保留，字幕改用整句。
         print("CosyVoice 词级时间戳与文案对不上，音频保留，字幕改用整句",
               flush=True)
@@ -1985,18 +1985,17 @@ def _ass_escape(s):
     return s.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
-# 顶部钩子配色（每次随机一种）：鲜艳色或黑白，不用棕黄的金色。
+# 顶部钩子配色（每次随机一种）：字色用鲜艳色或黑白，底框只用半透明
+# 黑/白（0.45 不透明度），不要红底黑底蓝底那种实色底框。
 # l1/b1 是第一行（抓眼球）的字色/底框色，l2/b2 是第二行（点好处）。
 HOOK_SCHEMES = [
-    {"label": "红底白字", "l1": "0xFFFFFF", "b1": "0xE63946",
+    {"label": "红字", "l1": "0xFF2D2D", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
-    {"label": "黑底白字", "l1": "0xFFFFFF", "b1": "0x000000",
+    {"label": "白字", "l1": "0xFFFFFF", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
-    {"label": "黑底红字", "l1": "0xFF2D2D", "b1": "0x000000",
-     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
-    {"label": "黄底黑字", "l1": "0x1A1A1A", "b1": "0xFFD60A",
-     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
-    {"label": "蓝底白字", "l1": "0xFFFFFF", "b1": "0x2563EB",
+    {"label": "黑字", "l1": "0x1A1A1A", "b1": "0xFFFFFF",
+     "l2": "0xFFFFFF", "b2": "0x000000"},
+    {"label": "蓝字", "l1": "0x3B82F6", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
 ]
 
@@ -2008,14 +2007,19 @@ def _strip_punct(text):
                    if not unicodedata.category(ch).startswith("P"))
 
 
-def split_word_lines(words, max_chars=14):
-    """按标点把词切成行，每行是一句/一小句字幕。
-    在句末标点（。！？；）和逗号（，、）处断行，一小句不拦腰切断；
-    只有当一小句本身超过 max_chars 且中间没标点时，才按长度硬切
-    （避免单行超宽溢出画面）。"""
+def split_word_lines(words, max_chars=14, gap=0.5):
+    """按标点/停顿把词切成行，每行是一句/一小句字幕。
+    在句末标点（。！？；）和逗号（，、）处断行；词与词之间停顿超过
+    gap 秒（一般是句与句之间的换气）也断行——词里没标点时也靠停顿
+    断句，免得两句并成一行一块出；只有当一小句本身超过 max_chars
+    且中间没断点时，才按长度硬切（避免单行超宽溢出画面）。"""
     lines, cur = [], []
     cur_len = 0
+    prev_end = None
     for w in words:
+        if prev_end is not None and cur and w["start"] - prev_end > gap:
+            lines.append(cur)
+            cur, cur_len = [], 0
         cur.append(w)
         cur_len += len(w["text"])
         last = w["text"][-1] if w["text"] else ""
@@ -2025,14 +2029,17 @@ def split_word_lines(words, max_chars=14):
         elif cur_len >= max_chars:
             lines.append(cur)
             cur, cur_len = [], 0
+        prev_end = w["end"]
     if cur:
         lines.append(cur)
     return lines
 
 
-def write_word_ass(words, dur, workdir, colors, max_chars=14,
-                   margin_v=300):
-    """逐词字幕（ASS karaoke）：已唱到的词变黄色高亮，未唱的是白色。
+def write_plain_ass(words, dur, workdir, colors, max_chars=14,
+                    margin_v=300):
+    """整行字幕（ASS，无卡拉 OK）：每行是一句/一小句，整行同时出现、
+    同时消失，不逐词变色——卡拉 OK 一直没生效，干脆不要，字体样式
+    本身做舒服（白字、深描边、阴影）就够了。
     字幕放在画面约 3/4 高度处（720x1280，MarginV=300，底部对齐），
     每行不超过 max_chars 个字，保证只显示一行。"""
     ass = os.path.join(workdir, "voice.ass")
@@ -2062,21 +2069,17 @@ def write_word_ass(words, dur, workdir, colors, max_chars=14,
     for i, (start, end, line) in enumerate(spans):
         # 每行的结束钳到下一行的开始：之前行尾 +0.15、行首 -0.05，
         # 连续说话时两行会重叠约 0.2 秒，libass 会把两行一起画出来，
-        # 看着就是屏幕上好几行字糊在一起。钳掉后严格单行。
+        # 看着就是两句一块出。钳掉后严格单行。
         if i + 1 < len(spans):
             end = min(end, spans[i + 1][0])
         if end <= start:
             continue
-        parts = []
-        for w in line:
-            # 标点不显示，但 \k 时长要留着（空段），不然卡拉 OK 高亮会
-            # 整体提前——逗号那 0.25 秒的停顿也得算进去。
-            txt = _strip_punct(w["text"])
-            cs = max(1, int(round((w["end"] - w["start"]) * 100)))
-            parts.append("{\\k%d}%s" % (cs, _ass_escape(txt)))
+        text = _strip_punct("".join(w["text"] for w in line))
+        if not text:
+            continue
         events.append(
             f"Dialogue: 0,{fmt_ass_ts(start)},{fmt_ass_ts(end)},Default,,0,0,0,,"
-            + "".join(parts))
+            + _ass_escape(text))
     with open(ass, "w", encoding="utf-8") as f:
         f.write(header + "\n".join(events) + "\n")
     return ass
@@ -2165,27 +2168,27 @@ def sentence_srt_from_words(words, dur, workdir, max_chars=14):
 
 
 # ---------- 字幕样式（4 种，不花哨，只换观感） ----------
-# ASS 颜色是 &HAABBGGRR：卡拉 OK 已唱部分白色 &H00FFFFFF，未唱部分浅灰
-# &H00C0C0C0（不用黄色，颜色要舒服）。
+# ASS 颜色是 &HAABBGGRR：无卡拉 OK，整行都是白色 &H00FFFFFF，
+# 靠深描边 + 阴影从画面上托出来，颜色舒服不刺眼。
 # 位置：一律放在画面约 3/4 高度处（720x1280，文字中心约 y=960）：
 # 底部对齐 Alignment=2，MarginV 是字底到画面底边的距离，按字号微调。
 # max_chars：单行最长字数，按字号算过宽度、保证一行不溢出。
 SUB_STYLES = {
     "classic": {"label": "经典", "fontsize": 30, "margin_v": 300,
                 "alignment": 2, "border_style": 1, "outline": 2, "shadow": 1,
-                "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+                "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
                 "back": "&H00000000", "max_chars": 20},
     "big": {"label": "大字", "fontsize": 42, "margin_v": 285,
             "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
-            "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+            "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
             "back": "&H00000000", "max_chars": 14},
     "quote": {"label": "金句", "fontsize": 46, "margin_v": 280,
               "alignment": 2, "border_style": 1, "outline": 3, "shadow": 1,
-              "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+              "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
               "back": "&H00000000", "max_chars": 14},
     "boxed": {"label": "黑底", "fontsize": 30, "margin_v": 300,
               "alignment": 2, "border_style": 3, "outline": 1, "shadow": 1,
-              "primary": "&H00FFFFFF", "secondary": "&H00C0C0C0",
+              "primary": "&H00FFFFFF", "secondary": "&H00FFFFFF",
               "back": "&H80000000", "max_chars": 20},
 }
 
@@ -2305,7 +2308,7 @@ def _quote_event(raw, plain, start, end, max_chars):
 
 def restyle_sub(sub, style, workdir):
     """非经典样式时，把字幕重写成带该样式的 .ass（逐词高亮保留）。
-    经典样式直接返回原文件（write_word_ass 已按经典样式写好位置/行长）。
+    经典样式直接返回原文件（write_plain_ass 已按经典样式写好位置/行长）。
     金句样式：不再叠加中屏大字层，每行只显示提取出的金句短语一行。"""
     if style == "classic":
         return sub
@@ -2718,9 +2721,9 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14):
             info.update(backend="cosyvoice", voice=voice)
             label = cosy_voice_label(voice)
             if words and word_subs != "off":
-                sub = write_word_ass(words, dur, workdir, None,
+                sub = write_plain_ass(words, dur, workdir, None,
                                      max_chars=max_chars)
-                base = f"CosyVoice 配音（{label}），逐词字幕"
+                base = f"CosyVoice 配音（{label}），字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
                                               max_chars=max_chars)
@@ -2742,9 +2745,9 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14):
             wav, words, dur = edge_tts(plain, voice, speed, workdir)
             info.update(backend="edge", voice=voice)
             if words and word_subs != "off":
-                sub = write_word_ass(words, dur, workdir, None,
+                sub = write_plain_ass(words, dur, workdir, None,
                                      max_chars=max_chars)
-                base = "Edge 配音，逐词字幕"
+                base = "Edge 配音，字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
                                               max_chars=max_chars)
@@ -3354,7 +3357,7 @@ def main():
     ap.add_argument("--workdir", default=".work")
     ap.add_argument("--word-subs", default="auto",
                     choices=["auto", "on", "off"],
-                    help="auto: Edge 用逐词字幕，Piper 用整句字幕")
+                    help="auto: Edge 用字幕，Piper 用整句字幕")
     ap.add_argument("--sub-style", default="auto",
                     choices=["auto", "classic", "big", "quote", "boxed"],
                     help="字幕样式：auto 每次随机选一种（经典/大字/金句/黑底）")
