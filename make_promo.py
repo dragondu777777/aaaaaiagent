@@ -1946,9 +1946,19 @@ def write_word_ass(words, dur, workdir, colors, max_chars=14,
         "Effect, Text\n"
     )
     events = []
+    spans = []
     for line in split_word_lines(words, max_chars=max_chars):
         start = max(line[0]["start"] - 0.05, 0.0)
         end = min(line[-1]["end"] + 0.15, dur)
+        if end <= start:
+            continue
+        spans.append((start, end, line))
+    for i, (start, end, line) in enumerate(spans):
+        # 每行的结束钳到下一行的开始：之前行尾 +0.15、行首 -0.05，
+        # 连续说话时两行会重叠约 0.2 秒，libass 会把两行一起画出来，
+        # 看着就是屏幕上好几行字糊在一起。钳掉后严格单行。
+        if i + 1 < len(spans):
+            end = min(end, spans[i + 1][0])
         if end <= start:
             continue
         parts = []
@@ -2018,15 +2028,22 @@ def write_sentence_srt(text, dur, workdir, max_chars=14):
 
 
 def sentence_srt_from_words(words, dur, workdir, max_chars=14):
-    """Edge 有词级时间戳时，整句字幕也按真实时间切（不用均分）。"""
+    """Edge 有词级时间戳时，整句字幕也按真实时间切（不用均分）。
+    每行结束钳到下一行开始，和逐词 ASS 一样避免两行同时在屏上。"""
     srt = os.path.join(workdir, "voice.srt")
-    lines = []
-    for i, line in enumerate(split_word_lines(words, max_chars=max_chars), 1):
+    spans = []
+    for line in split_word_lines(words, max_chars=max_chars):
         start = max(line[0]["start"] - 0.05, 0.0)
         end = min(line[-1]["end"] + 0.15, dur)
         if end <= start:
             continue
-        text = "".join(w["text"] for w in line)
+        spans.append((start, end, "".join(w["text"] for w in line)))
+    lines = []
+    for i, (start, end, text) in enumerate(spans, 1):
+        if i < len(spans):
+            end = min(end, spans[i][0])
+        if end <= start:
+            continue
         lines.append(f"{i}\n{fmt_ts(start)} --> {fmt_ts(end)}\n{text}\n")
     with open(srt, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
