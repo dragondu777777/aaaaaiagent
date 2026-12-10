@@ -538,6 +538,14 @@
       <textarea id="need" placeholder="例如：新店开业，老师傅手艺好，不推销不办卡" maxlength="120"></textarea></div>
       <div class="mt"><div class="lbl">价格 / 优惠（可选）</div>
       <input type="text" id="price" placeholder="例如：剪发15元" maxlength="40"></div>
+      <div class="mt"><div class="lbl">文案风格</div>
+      <select id="copyStyle">
+        <option value="visit">探店口播（第三方来探店）</option>
+        <option value="owner">店主自述（老板自己介绍，像“好家不是样板间”）</option>
+        <option value="promo">优惠促销（突出价格和限时优惠）</option>
+        <option value="product">产品介绍（讲材质、特点、怎么选）</option>
+      </select>
+      <div style="font-size:12px;color:var(--faint);margin-top:4px">写文案前会先看一遍素材，文案尽量提到画面里有的东西，这样句子能对上画面。</div></div>
       <div class="mt"><div class="lbl">顶部钩子标题（可选）</div>
       <textarea id="topTitle" rows="2" maxlength="40" placeholder="例如：好家不是样板间&#10;住着舒服才值钱&#10;（两行：第一行抓眼球，第二行点好处；不填就用 AI 按店铺自动生成）"></textarea></div>
     </div>
@@ -1175,6 +1183,7 @@ let subStyle = "auto";
 let subFont = "sans";
 let bgm = "auto";
 let bgmVol = 50;
+let copyStyle = "visit";
 let previewAudio = null;
 let previewBtn = null;
 
@@ -1567,6 +1576,10 @@ async function init() {
     const val = $("bgmVolVal");
     if (val) val.textContent = bgmVol + "%";
   };
+
+  // 文案风格下拉
+  const csSel = $("copyStyle");
+  if (csSel) csSel.onchange = () => { copyStyle = csSel.value || "visit"; };
   } catch (e) {}
 
   document.querySelectorAll("#speedSeg button").forEach(b => {
@@ -2883,6 +2896,7 @@ $("go").onclick = async () => {
   fd.append("speed", speed);
   fd.append("bgm", bgm);
   fd.append("bgm_volume", String(bgmVol));
+  fd.append("copy_style", copyStyle);
   fd.append("sub_style", subStyle);
   fd.append("sub_font", subFont);
   fd.append("duration", String(duration));

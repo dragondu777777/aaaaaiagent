@@ -1525,14 +1525,43 @@ def template_hook_title(shop, industry):
     return [shop, ind["tagline"]]
 
 
+COPY_STYLES = {
+    "visit": "探店口播",
+    "owner": "店主自述",
+    "promo": "优惠促销",
+    "product": "产品介绍",
+}
+# 文案风格决定人称和口吻：visit 是第三方探店视角，owner 是店主第一人称
+# 讲理念讲产品（像家具视频“好家不是样板间”那样），promo 突出价格和
+# 限时优惠，product 专门讲某一款产品的材质、特点和怎么选。
+COPY_STYLE_NOTES = {
+    "visit": "",
+    "owner": ("写成店主自述：第一人称“我/我们”，像店主面对面跟顾客说话。"
+              "讲自己做这行/这家店的理念和用心，讲产品怎么让人过得更舒服，"
+              "带点温度和情怀，不要像第三方探店那样说“这家店”。"),
+    "promo": ("写成优惠促销口播：重点突出价格、优惠、活动和限时感，"
+              "让听的人觉得现在来最划算、有便宜可占，最后用明确的行动号召"
+              "收尾（比如“这几天来”“先到先得”）。价格和优惠只写商家给出的，"
+              "没有给出的不要编。"),
+    "product": ("写成产品介绍口播：围绕商家需求里提到的具体产品讲，讲材质、"
+              "做工、特点和怎么选，帮顾客理解这东西好在哪、适合谁，"
+              "口语化、像店主在店里给顾客介绍一样。"),
+}
+
+
 def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
-                             address, duration=30, style="store"):
+                             address, duration=30, style="store",
+                             copy_style="visit", visual_tags=None):
     """调豆包（方舟 doubao-seed-2-1-pro）生成文案+标题，失败返回 None 走模板。
     字数按目标时长动态算（4.5 字/秒）：20s≈90 字、30s≈135 字、
     45s≈200 字、60s≈270 字；短版只保留钩子+核心卖点+行动号召，
     长版多加 1–2 个卖点细节/场景描述。
     style="dialog" 时写成对话体：顾客问一句、店主答一句，来回 2–3 轮，
-    不加说话人名字和冒号，只输出对话内容本身（单音色朗读）。"""
+    不加说话人名字和冒号，只输出对话内容本身（单音色朗读）。
+    copy_style 决定文案的人称和口吻：visit 探店、owner 店主自述、
+    promo 优惠促销、product 产品介绍。
+    visual_tags 是素材里实际有的东西（识图标签）：写文案时优先提到
+    画面里有的东西，不要写画面里没有的东西，这样文案才能对上画面。"""
     try:
         d = int(duration)
     except Exception:
@@ -1558,12 +1587,17 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
                       "最后店主补一句行动号召。不要加说话人名字和冒号，"
                       "不要出现括号和舞台说明，只输出对话内容本身。")
     else:
-        style_note = ""
+        style_note = COPY_STYLE_NOTES.get(copy_style, "")
+    visual_note = ""
+    if visual_tags:
+        visual_note = ("画面里实际有的东西：" + "、".join(visual_tags) +
+                       "。写文案时优先提到画面里有的东西，句子要能对应上"
+                       "画面，不要写画面里没有的东西。")
     prompt = (
         "你是一个本地探店短视频口播文案写手。根据下面商家提供的真实信息，"
         f"写一段约{target}字的口播文案（控制在 {target - 15}–{target + 15} 字之间），"
         f"结构：{structure}。"
-        + style_note +
+        + style_note + visual_note +
         "硬性要求：只能使用下面给出的信息，禁止编造价格、优惠、地址、"
         "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。"
         f"店名「{shop}」是完整名称，写进文案时保持它完整出现，不要把它"
@@ -1618,14 +1652,19 @@ def doubao_hooks(key, endpoint, shop, need, industry):
 
 
 def write_script_and_titles(shop, need, industry, price, address,
-                            duration=30):
+                            duration=30, copy_style="visit",
+                            visual_tags=None):
     """写口播文案 + 3 个发布标题 + 顶部钩子标题（两行）。
-    返回 (script, titles, hook_title)。"""
+    返回 (script, titles, hook_title)。
+    copy_style：visit 探店 / owner 店主自述 / promo 优惠促销 /
+    product 产品介绍。visual_tags 是素材里实际有的东西，传给豆包
+    让文案对上画面。"""
     key, ep = load_doubao()
     if key and ep:
         try:
             script, titles, hook = doubao_script_and_titles(
-                key, ep, shop, need, industry, price, address, duration)
+                key, ep, shop, need, industry, price, address, duration,
+                copy_style=copy_style, visual_tags=visual_tags)
             print("文案来源：大模型（豆包）", flush=True)
             if len(titles) < 3:
                 titles = (titles + template_titles(shop, industry))[:3]
@@ -2717,6 +2756,45 @@ def vision_tags_for_image(key, endpoint, jpg_path):
     return tags
 
 
+def collect_visual_tags(media, workdir):
+    """写文案前先看素材：每段素材抽一张代表帧（照片取原图，视频取
+    约 1/3 处），识图打标签，汇总去重后返回（最多 12 个）。
+    没配豆包 key 或识图失败时返回 []，文案照常写，不阻塞生成。
+    这样文案写的时候就知道画面里有什么，句子能对上画面。"""
+    key, endpoint = load_doubao()
+    if not key or not endpoint or not media:
+        return []
+    frames = []
+    for i, path in enumerate(media):
+        ext = os.path.splitext(path)[1].lower()
+        mid = 0.0
+        if ext in VIDEO_EXTS:
+            try:
+                d = probe_duration(path) or 0
+                mid = d * 0.3 if d > 0 else 0.0
+            except Exception:
+                mid = 0.0
+        f = extract_shot_frame(path, mid, workdir, f"copy_{i:02d}.jpg")
+        if f:
+            frames.append(f)
+    if not frames:
+        return []
+    tags = []
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            results = list(ex.map(
+                lambda f: vision_tags_for_image(key, endpoint, f), frames))
+    except Exception as e:
+        print(f"识图（文案用）：并行调用失败（{e}），不用画面标签", flush=True)
+        return []
+    for r in results:
+        for t in (r or []):
+            if t not in tags:
+                tags.append(t)
+    return tags[:12]
+
+
 def extract_shot_frame(media_path, shot_mid, workdir, name):
     """从一段素材的 shot_mid（秒，素材内时间）抽一帧 480 宽小图供识图。
     照片直接取原图；视频先对源时长取余（素材循环播时切点可能超出一轮）。
@@ -3606,6 +3684,10 @@ def main():
     ap.add_argument("--bgm-volume", type=float, default=0.5,
                     help="BGM 混音音量 0.0–1.0，默认 0.5（配音版）；"
                          "0 是静音，1.0 最响")
+    ap.add_argument("--copy-style", default="visit",
+                    choices=["visit", "owner", "promo", "product"],
+                    help="文案风格：visit=探店口播（默认）、owner=店主自述、"
+                         "promo=优惠促销、product=产品介绍")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", default="成片.mp4")
     ap.add_argument("--workdir", default=".work")
@@ -3683,8 +3765,14 @@ def main():
         hook_title = template_hook_title(a.shop, a.industry)
         print("文案来源：同款脚本（一键生同款）", flush=True)
     else:
+        # 写文案前先看素材：识图打标签，让文案提到画面里有的东西，
+        # 这样句子才能对上画面；识图失败就不用标签，文案照常写。
+        visual_tags = collect_visual_tags(media, a.workdir)
+        if visual_tags:
+            print(f"画面标签：{'、'.join(visual_tags)}", flush=True)
         script, titles, hook_title = write_script_and_titles(
-            a.shop, a.need, a.industry, a.price, a.address, a.duration)
+            a.shop, a.need, a.industry, a.price, a.address, a.duration,
+            copy_style=a.copy_style, visual_tags=visual_tags)
     if a.top_title.strip():
         # 用户自定义顶部标题：两行换行分开，一行也行。
         custom = [l.strip() for l in a.top_title.splitlines()

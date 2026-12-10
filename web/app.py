@@ -1088,6 +1088,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--address", params["address"], "--voice", params["voice"],
            "--speed", str(params["speed"]), "--bgm", params["bgm"],
            "--bgm-volume", str(params.get("bgm_volume", 50) / 100.0),
+           "--copy-style", params.get("copy_style", "visit"),
            "--duration", str(params.get("duration", 30)),
            "--word-subs", params.get("word_subs", "auto"),
            "--sub-style", params.get("sub_style", "auto"),
@@ -1406,7 +1407,11 @@ class Handler(BaseHTTPRequestHandler):
                                            "durations": [5, 10],
                                            "note": "需账户余额 200 元开通 · "
                                                    "720p 约 ¥2.5/5 秒"}},
-                                   "bgm_styles": BGM_STYLES})
+                                   "bgm_styles": BGM_STYLES,
+                                   "copy_styles": {"visit": "探店口播",
+                                                   "owner": "店主自述",
+                                                   "promo": "优惠促销",
+                                                   "product": "产品介绍"}})
         if path == "/api/tongkuan/list":
             return self.send_json({"items": load_tongkuan_store()})
         if path == "/api/remix/list":
@@ -2326,6 +2331,7 @@ class Handler(BaseHTTPRequestHandler):
             "address": (prof or {}).get("location", "") or f("address"),
             "voice": f("voice", "huayan"),
             "bgm": f("bgm", "auto"),
+            "copy_style": f("copy_style", "visit"),
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
             "sub_style": f("sub_style", "auto"),
             "sub_font": f("sub_font", "sans"),
@@ -2362,6 +2368,8 @@ class Handler(BaseHTTPRequestHandler):
             params["voice"] = "huayan"
         if params["bgm"] not in BGM_STYLES:
             params["bgm"] = "auto"
+        if params["copy_style"] not in ("visit", "owner", "promo", "product"):
+            params["copy_style"] = "visit"
         media = [x for x in files if x[0] in ("images", "media")]
         if not params["shop"]:
             return self.send_json(
