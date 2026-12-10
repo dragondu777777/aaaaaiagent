@@ -331,7 +331,9 @@ def load_dashscope():
 # 环境变量 DOUBAO_API_KEY / DOUBAO_ENDPOINT_ID；绝不进仓库。
 # 注意：拆解没有可回退的模型——没配 key/接入点时入口明确提示，不静默。
 DOUBAO_BASE = "https://ark.cn-beijing.volces.com/api/v3"
-DOUBAO_TIMEOUT = 180
+DOUBAO_TIMEOUT = 300
+# 非流式调用超时 300 秒：接入点闲久了会缩容，第一次调用冷启动可能要
+# 几分钟（方舟文档），180 秒会在热身中途断掉再重试，反而更慢。
 
 
 def load_doubao():

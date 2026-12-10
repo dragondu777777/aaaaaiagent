@@ -1908,8 +1908,19 @@ function copyBaseFields(fd) {
   return prof;
 }
 function renderCopyTitles(el, titles) {
-  el.innerHTML = (titles || []).map(t =>
-    `<div style="font-size:13px;color:var(--sub);line-height:1.6">发布标题：${esc(t)}</div>`).join("");
+  if (!titles || !titles.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `<div style="font-size:13px;font-weight:700;color:var(--ink);margin-bottom:8px">发布标题 <span style="font-weight:400;color:var(--faint)">· 点一下复制</span></div>`
+    + titles.map((t, i) =>
+      `<button type="button" class="copy-title" data-i="${i}" style="display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:14px;line-height:1.5;margin-bottom:6px;cursor:pointer">${esc(t)}</button>`).join("");
+  el.querySelectorAll(".copy-title").forEach(b => {
+    b.onclick = () => copyText(titles[+b.dataset.i] || "", b);
+  });
+}
+function copySlowHint(progEl) {
+  /* 等超过 30 秒还没回，换一句解释，免得以为卡死了 */
+  return setTimeout(() => {
+    progEl.textContent = "等得有点久，可能是方舟在热身，稍等…";
+  }, 30000);
 }
 async function updateCopyKeyHint() {
   try {
@@ -1944,6 +1955,7 @@ $("csGo").onclick = async () => {
   fd.append("duration", String(copyDur.store));
   $("csGo").disabled = true;
   $("csProg").classList.remove("hidden");
+  const csSlow = copySlowHint($("csProg"));
   try {
     const j = await postCopy(fd);
     copyScript.store = j.script || "";
@@ -1953,6 +1965,8 @@ $("csGo").onclick = async () => {
   } catch (e) { showCopyErr("csErr", e.message); }
   $("csGo").disabled = false;
   $("csProg").classList.add("hidden");
+  $("csProg").textContent = "豆包正在写…";
+  clearTimeout(csSlow);
 };
 $("cdGo").onclick = async () => {
   const question = $("cdQuestion").value.trim();
@@ -1967,6 +1981,7 @@ $("cdGo").onclick = async () => {
   fd.append("duration", String(copyDur.dialog));
   $("cdGo").disabled = true;
   $("cdProg").classList.remove("hidden");
+  const cdSlow = copySlowHint($("cdProg"));
   try {
     const j = await postCopy(fd);
     copyScript.dialog = j.script || "";
@@ -1976,6 +1991,8 @@ $("cdGo").onclick = async () => {
   } catch (e) { showCopyErr("cdErr", e.message); }
   $("cdGo").disabled = false;
   $("cdProg").classList.add("hidden");
+  $("cdProg").textContent = "豆包正在写…";
+  clearTimeout(cdSlow);
 };
 $("chGo").onclick = async () => {
   const selling = $("chSelling").value.trim();
@@ -1987,6 +2004,7 @@ $("chGo").onclick = async () => {
   fd.append("selling", selling);
   $("chGo").disabled = true;
   $("chProg").classList.remove("hidden");
+  const chSlow = copySlowHint($("chProg"));
   try {
     const j = await postCopy(fd);
     selectedHook = "";
@@ -2005,6 +2023,8 @@ $("chGo").onclick = async () => {
   } catch (e) { showCopyErr("chErr", e.message); }
   $("chGo").disabled = false;
   $("chProg").classList.add("hidden");
+  $("chProg").textContent = "豆包正在想钩子…";
+  clearTimeout(chSlow);
 };
 $("csCopy").onclick = () => { if (copyScript.store) copyText(copyScript.store, $("csCopy")); };
 $("cdCopy").onclick = () => { if (copyScript.dialog) copyText(copyScript.dialog, $("cdCopy")); };
