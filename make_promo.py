@@ -3237,23 +3237,18 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
               encoding="utf-8") as f:
         json.dump(match_info, f, ensure_ascii=False)
     # ---- 渲染每段（非最后一段多编一点，供淡入淡出重叠用，总时长不变）
-    # 过渡方式：前后两段是同一段视频里连着的（后一段起点 = 前一段
-    # 起点 + 时长），说明只是按句子切了一刀，画面是连续的，用硬切
-    # （0.05s，基本就是一帧），0.3s 淡入淡出会把两帧叠出重影；
-    # 换素材、跳段、循环回头时才用 0.3s 淡入淡出。
+    # 过渡方式：全部硬切（0.05s，基本就是一帧）。之前只给连续镜头
+    # 用硬切、换素材还留 0.3s 淡入淡出，但实测换素材时两边画面常常
+    # 很像（同一家店、同一个人），0.3s 叠化照样出重影；短视频本来
+    # 就适合硬切，干净利落，不留重影的口子。
     m = len(segments)
     HARD_XFADE = 0.05
 
     def _trans_dur(j):
-        """第 j 段到第 j+1 段的过渡时长。"""
+        """第 j 段到第 j+1 段的过渡时长：全部硬切。"""
         if j + 1 >= m:
             return 0.0
-        k0, i0, d0, s0, _ = segments[j]
-        k1, i1, _d1, s1, _ = segments[j + 1]
-        if k0 == "video" and k1 == "video" and i0 == i1:
-            if abs(s1 - (s0 + d0)) <= 0.05:
-                return HARD_XFADE
-        return XFADE_DUR
+        return HARD_XFADE
 
     trans = [_trans_dur(j) for j in range(m - 1)]
     inputs = []
@@ -3286,6 +3281,12 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         cur = nxt
         cum += segments[j][2]
     vchain = ";".join(parts) + f";[{cur}]"
+    # 画面柔和一点：对比稍降、亮度稍提、饱和度稍加，再极轻微柔焦，
+    # 去掉手机直出的生硬数码感，看着舒服些；只作用于画面本身，
+    # 顶部钩子标题、价格条和字幕都是后加的，不受影响。
+    vchain += ("eq=contrast=0.95:brightness=0.02:saturation=1.05,"
+               "gblur=sigma=0.6[soft];[soft]")
+    cur = "soft"
     # 顶部钩子标题：两行，第一行抓眼球，第二行点好处。字号比原来大一圈，
     # 按行长自适应（行越长字越小，保证不溢出）；对齐（居中/居左）、底框
     # （半透明毛玻璃/无底框描边）和配色（鲜艳色或黑白，不用棕黄）每次
