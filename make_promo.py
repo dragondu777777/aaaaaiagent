@@ -444,99 +444,6 @@ DOUBAO_BASE = "https://ark.cn-beijing.volces.com/api/v3"
 DOUBAO_TIMEOUT = 180
 
 
-def load_fal():
-    """fal.ai 配置：API key（FAL_KEY）。
-    没配返回 ""。fal.ai 是第三方托管平台，MiniMax Music 3 走它调
-    （MiniMax 官方音乐 API 自 2026-08-20 起不再接受新用户）。"""
-    cfg = {}
-    p = os.path.join(BASE, "config.json")
-    if os.path.exists(p):
-        try:
-            with open(p, encoding="utf-8") as f:
-                cfg = json.load(f)
-        except Exception:
-            cfg = {}
-    return (os.environ.get("FAL_KEY")
-            or os.environ.get("FAL_API_KEY")
-            or cfg.get("fal_api_key") or "").strip()
-
-
-FAL_MUSIC_MODEL = "minimax/music-3"
-FAL_QUEUE_URL = "https://queue.fal.run"
-
-
-def fal_minimax_song(lyrics, prompt, duration=30, timeout=600):
-    """调 fal.ai 的 MiniMax Music 3 生成一首歌。
-    lyrics 是带 [verse]/[chorus] 段落标记的歌词，prompt 是风格描述，
-    duration 是目标时长（秒，上限，模型可能提前收尾）。
-    返回 (音频文件路径 bytes, 实际时长秒)：音频是 44.1kHz 立体声 WAV。
-    fal.ai 用队列 API：POST 提交拿 request_id，轮询 status，
-    COMPLETED 后 GET 结果拿 audio.url 下载。失败抛错。"""
-    import requests
-    key = load_fal()
-    if not key:
-        raise ValueError("没配 fal.ai key：config.json 里填 fal_api_key，"
-                         "或设环境变量 FAL_KEY，再重启")
-    headers = {"Authorization": f"Key {key}",
-               "Content-Type": "application/json"}
-    submit = requests.post(
-        f"{FAL_QUEUE_URL}/{FAL_MUSIC_MODEL}",
-        headers=headers,
-        json={"prompt": prompt, "lyrics": lyrics,
-              "duration": float(duration)},
-        timeout=60)
-    if submit.status_code not in (200, 202):
-        raise ValueError(f"fal.ai 提交失败（{submit.status_code}）："
-                         f"{submit.text[:300]}")
-    data = submit.json()
-    rid = data.get("request_id")
-    if not rid:
-        # 极少数情况同步直接返回结果
-        audio = (data.get("audio") or {}).get("url")
-        if audio:
-            return _fal_download(audio), float(
-                data.get("duration") or duration)
-        raise ValueError(f"fal.ai 返回里没有 request_id：{str(data)[:300]}")
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        st = requests.get(
-            f"{FAL_QUEUE_URL}/{FAL_MUSIC_MODEL}/requests/{rid}/status",
-            headers=headers, timeout=30)
-        if st.status_code != 200:
-            raise ValueError(f"fal.ai 查状态失败（{st.status_code}）："
-                             f"{st.text[:200]}")
-        status = (st.json() or {}).get("status", "")
-        if status == "COMPLETED":
-            break
-        if status in ("FAILED", "CANCELLED"):
-            raise ValueError(f"fal.ai 生成失败：{status}")
-        time.sleep(5)
-    else:
-        raise ValueError(f"fal.ai 生成超时（{timeout} 秒还没好）")
-    res = requests.get(
-        f"{FAL_QUEUE_URL}/{FAL_MUSIC_MODEL}/requests/{rid}",
-        headers=headers, timeout=60)
-    if res.status_code != 200:
-        raise ValueError(f"fal.ai 取结果失败（{res.status_code}）")
-    out = res.json()
-    audio = (out.get("audio") or {}).get("url")
-    if not audio:
-        raise ValueError(f"fal.ai 结果里没有音频：{str(out)[:300]}")
-    return _fal_download(audio), float(out.get("duration") or duration)
-
-
-def _fal_download(url):
-    """下载 fal.ai 返回的音频（WAV），存到临时文件，返回路径。"""
-    import requests
-    r = requests.get(url, timeout=120)
-    if r.status_code != 200:
-        raise ValueError(f"下载歌曲失败（{r.status_code}）")
-    fd, path = tempfile.mkstemp(suffix=".wav")
-    with os.fdopen(fd, "wb") as f:
-        f.write(r.content)
-    return path
-
-
 def load_doubao():
     """豆包（火山方舟）配置：(api_key, endpoint_id)。
     没配返回 ("", "")。"""
@@ -1636,12 +1543,10 @@ COPY_STYLES = {
     "owner": "店主自述",
     "promo": "优惠促销",
     "product": "产品介绍",
-    "song": "歌曲",
 }
 # 文案风格决定人称和口吻：visit 是第三方探店视角，owner 是店主第一人称
 # 讲理念讲产品（像家具视频“好家不是样板间”那样），promo 突出价格和
-# 限时优惠，product 专门讲某一款产品的材质、特点和怎么选，song 是
-# AI 写词、fal.ai MiniMax 唱出来的歌（不走口播配音）。
+# 限时优惠，product 专门讲某一款产品的材质、特点和怎么选。
 COPY_STYLE_NOTES = {
     "visit": "",
     "owner": ("写成店主自述：第一人称“我/我们”，像店主面对面跟顾客说话。"
@@ -1790,100 +1695,6 @@ def write_script_and_titles(shop, need, industry, price, address,
     return (template_script(shop, need, industry, price, address, duration),
             template_titles(shop, industry),
             template_hook_title(shop, industry))
-
-
-def doubao_song_lyrics(key, endpoint, shop, need, industry, price,
-                       address, duration=30, visual_tags=None):
-    """调豆包给店铺写一首短歌的歌词（中文），返回 (lyrics, titles, hook)。
-    歌词带 [verse]/[chorus] 段落标记、每行一段，每行不超过 12 字，
-    只写商家给出的事实（店名、招牌、价格、地址），不编没提过的东西；
-    副歌重复店名，好记、好传播。行数按时长算：约 2 秒一行，
-    30 秒约 14 行。titles 是 3 个发布标题，hook 是两行顶部钩子。"""
-    facts = [f"店名：{shop}", f"行业：{industry}"]
-    if need:
-        facts.append(f"商家需求：{need}")
-    if price:
-        facts.append(f"价格/优惠：{price}")
-    if address:
-        facts.append(f"地址：{address}")
-    if visual_tags:
-        facts.append("画面里实际有的东西："
-                     + "、".join(visual_tags[:8])
-                     + "（歌词优先提到这些，不要写画面里没有的）")
-    lines = max(8, min(24, int(duration // 2)))
-    prompt = (
-        "你是本地生活短视频的作词人，给一家小店写一首朗朗上口的短歌歌词。\n"
-        "只用下面给出的事实写词，不要编价格、优惠、地址和没提过的招牌。\n"
-        + "\n".join(facts)
-        + f"\n\n歌词一共约 {lines} 行，每行不超过 12 字，口语化、好记；"
-          "结构是 [verse] 主歌 2 段 + [chorus] 副歌 1 段，副歌里重复店名；"
-          "段落标记 [verse]/[chorus] 各自单独一行，歌词行不要带标点。"
-          "再给出 3 个发布标题（每个不超过 20 字）和视频顶部钩子标题"
-          "（两行：第一行反差或悬念，不超过 12 字；第二行结论或好处，"
-          "不超过 12 字；两行都不要标点、不要斜杠）。"
-          "只输出 JSON：{\"lyrics\": \"...\", \"titles\": [\"...\", "
-          "\"...\", \"...\"], \"hook_title\": [\"...\", \"...\"]}"
-    )
-    text = doubao_chat(key, endpoint,
-                       [{"role": "user", "content": prompt}],
-                       max_tokens=2000)
-    obj = _doubao_json(text)
-    lyrics = obj.get("lyrics", "").strip()
-    titles = [t.strip() for t in obj.get("titles", []) if t.strip()][:3]
-    hook = [_strip_punct(h).strip()
-            for h in obj.get("hook_title", []) if h.strip()][:2]
-    hook = [h for h in hook if h]
-    if not lyrics:
-        raise ValueError("豆包返回空歌词")
-    return lyrics, titles, hook
-
-
-def fit_song_to_duration(song_path, target, workdir):
-    """把歌曲 WAV 修到正好 target 秒：长了截断，短了末尾补静音。
-    返回 (wav 路径, 实际时长)。"""
-    import subprocess
-    probe = subprocess.run(
-        [FFPROBE, "-v", "error", "-show_entries", "format=duration",
-         "-of", "csv=p=0", song_path],
-        capture_output=True, text=True, cwd=BASE)
-    try:
-        dur = float((probe.stdout or "0").strip())
-    except Exception:
-        dur = 0.0
-    out = os.path.join(workdir, "song_fit.wav")
-    if dur > target:
-        run([FFMPEG, "-y", "-v", "error", "-i", rel(song_path),
-             "-t", str(target), out])
-        return out, float(target)
-    if dur <= 0:
-        return song_path, 0.0
-    run([FFMPEG, "-y", "-v", "error", "-i", rel(song_path),
-         "-af", f"apad=whole_dur={target}", "-t", str(target), out])
-    return out, float(target)
-
-
-def write_lyric_srt(lyrics, dur, workdir):
-    """歌词行按时间均分写成 SRT 字幕（唱到哪行、显示哪行）。
-    [verse]/[chorus] 这类段落标记不显示，只显示歌词行。
-    返回 (srt 路径, [(start, end, text), ...])。"""
-    lines = [l.strip() for l in lyrics.splitlines()
-             if l.strip() and not l.strip().startswith("[")]
-    if not lines:
-        lines = ["♪"]
-    per = dur / len(lines)
-    subs = []
-    for i, t in enumerate(lines):
-        subs.append((round(i * per, 3), round((i + 1) * per, 3), t))
-    srt = os.path.join(workdir, "lyric.srt")
-
-    def _fmt(s):
-        ms = int(round(s * 1000))
-        return (f"{ms // 3600000:02d}:{(ms // 60000) % 60:02d}:"
-                f"{(ms // 1000) % 60:02d},{ms % 1000:03d}")
-    with open(srt, "w", encoding="utf-8") as f:
-        for i, (s, e, t) in enumerate(subs, 1):
-            f.write(f"{i}\n{_fmt(s)} --> {_fmt(e)}\n{t}\n\n")
-    return srt, subs
 
 
 # ---------- 配音 ----------
@@ -3987,10 +3798,9 @@ def main():
                     help="BGM 混音音量 0.0–1.0，默认 0.5（配音版）；"
                          "0 是静音，1.0 最响")
     ap.add_argument("--copy-style", default="visit",
-                    choices=["visit", "owner", "promo", "product", "song"],
+                    choices=["visit", "owner", "promo", "product"],
                     help="文案风格：visit=探店口播（默认）、owner=店主自述、"
-                         "promo=优惠促销、product=产品介绍、song=歌曲"
-                         "（豆包写词、fal.ai MiniMax 唱歌）")
+                         "promo=优惠促销、product=产品介绍")
     ap.add_argument("--images", required=True)
     ap.add_argument("--out", default="成片.mp4")
     ap.add_argument("--workdir", default=".work")
@@ -4073,13 +3883,9 @@ def main():
         visual_tags = collect_visual_tags(media, a.workdir)
         if visual_tags:
             print(f"画面标签：{'、'.join(visual_tags)}", flush=True)
-        if a.copy_style == "song":
-            # 歌曲模式：不写口播文案，歌词、标题、钩子在后面歌曲分支里生成。
-            script, titles, hook_title = "", [], []
-        else:
-            script, titles, hook_title = write_script_and_titles(
-                a.shop, a.need, a.industry, a.price, a.address, a.duration,
-                copy_style=a.copy_style, visual_tags=visual_tags)
+        script, titles, hook_title = write_script_and_titles(
+            a.shop, a.need, a.industry, a.price, a.address, a.duration,
+            copy_style=a.copy_style, visual_tags=visual_tags)
     if a.top_title.strip():
         # 用户自定义顶部标题：两行换行分开，一行也行。
         custom = [l.strip() for l in a.top_title.splitlines()
@@ -4088,19 +3894,15 @@ def main():
             hook_title = custom
             print("顶部钩子标题：自定义", flush=True)
     target = a.duration
-    if a.copy_style == "song" and not a.script_file:
-        # 歌曲模式：标题和钩子等歌词生成后再写，这里只定目标时长。
-        print(f"目标时长 {target}s，歌曲模式", flush=True)
-    else:
-        print("口播文案：", script, flush=True)
-        print("顶部钩子标题：", " / ".join(hook_title), flush=True)
-        print(f"目标时长 {target}s，文案 {len(script)} 字，成片时长按档位保证"
-              f"（±2 秒，不够就扩写/调语速重配）", flush=True)
-        with open(os.path.join(a.workdir, "titles.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump({"titles": titles, "hook_title": hook_title},
-                      f, ensure_ascii=False)
-        print("发布标题：", " | ".join(titles), flush=True)
+    print("口播文案：", script, flush=True)
+    print("顶部钩子标题：", " / ".join(hook_title), flush=True)
+    print(f"目标时长 {target}s，文案 {len(script)} 字，成片时长按档位保证"
+          f"（±2 秒，不够就扩写/调语速重配）", flush=True)
+    with open(os.path.join(a.workdir, "titles.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"titles": titles, "hook_title": hook_title},
+                  f, ensure_ascii=False)
+    print("发布标题：", " | ".join(titles), flush=True)
 
     # 字幕样式先定：TTS 写字幕时就要按样式限长（单行），不要事后硬截。
     used_style = resolve_sub_style(a.sub_style)
@@ -4113,174 +3915,111 @@ def main():
     print(f"字幕样式：{SUB_STYLES[used_style]['label']}（{used_style}）",
           flush=True)
 
-    is_song = (a.copy_style == "song" and not a.script_file)
-    if is_song:
-        # 歌曲模式：豆包写词 → fal.ai MiniMax 唱歌 → 歌词字幕。
-        # 不走口播 TTS，歌本身就是音频；BGM 用静音（歌就是音乐）。
-        dkey, dep = load_doubao()
-        if not (dkey and dep):
-            sys.exit("歌曲模式要先配豆包 key（写词用）：config.json 里填 "
-                     "doubao_api_key 和 doubao_endpoint_id，再重启")
-        if not load_fal():
-            sys.exit("歌曲模式要先配 fal.ai key：config.json 里填 "
-                     "fal_api_key（去 fal.ai 注册充值），再重启")
-        style_prompt = {
-            "餐饮": "Genre: cheerful Mandopop. BPM: 110. Bright and appetizing, warm and inviting. Vocals: clear female lead, sweet and lively. Arrangement: light pop band, acoustic guitar and piano.",
-            "理发": "Genre: upbeat Mandopop. BPM: 118. Stylish and confident, fresh and modern. Vocals: smooth male lead. Arrangement: groovy pop band, clean electric guitar.",
-            "服装": "Genre: trendy Mandopop. BPM: 112. Fashionable and chic, light and breezy. Vocals: soft female lead. Arrangement: modern pop, synth and light beats.",
-            "建材": "Genre: warm Mandopop. BPM: 100. Solid and trustworthy, homey and reassuring. Vocals: warm male lead. Arrangement: acoustic guitar, piano and strings.",
-            "汽修": "Genre: energetic Mandopop. BPM: 120. Reliable and powerful, straightforward. Vocals: confident male lead. Arrangement: driving pop rock, electric guitar and drums.",
-        }.get(a.industry, "Genre: cheerful Mandopop. BPM: 110. Bright and warm. Vocals: clear female lead. Arrangement: light pop band.")
-        try:
-            lyrics, titles, hook_title = doubao_song_lyrics(
-                dkey, dep, a.shop, a.need, a.industry, a.price,
-                a.address, a.duration, visual_tags=visual_tags)
-        except Exception as e:
-            sys.exit(f"写歌词失败：{e}")
-        if a.top_title.strip():
-            # 用户自定义顶部标题优先于 AI 生成的钩子。
-            custom = [l.strip() for l in a.top_title.splitlines()
-                      if l.strip()][:2]
-            if custom:
-                hook_title = custom
-        print("歌曲歌词：", lyrics.replace("\n", " / "), flush=True)
-        print("顶部钩子标题：", " / ".join(hook_title), flush=True)
-        with open(os.path.join(a.workdir, "titles.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump({"titles": titles, "hook_title": hook_title},
-                      f, ensure_ascii=False)
-        print("发布标题：", " | ".join(titles), flush=True)
-        try:
-            song_path, song_dur = fal_minimax_song(
-                lyrics, style_prompt, duration=target)
-        except Exception as e:
-            sys.exit(f"生成歌曲失败：{e}")
-        print(f"歌曲生成完成，fal.ai 返回 {song_dur:.1f}s", flush=True)
-        wav, dur = fit_song_to_duration(song_path, target, a.workdir)
-        sub, _lyric_subs = write_lyric_srt(lyrics, dur, a.workdir)
-        tts_info = {"backend": "song", "voice": "AI 歌曲（MiniMax）",
-                    "note": "fal.ai MiniMax Music 3 演唱",
-                    "fallback_reason": ""}
-        with open(os.path.join(a.workdir, "tts_info.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump({"requested": a.voice, "backend": "song",
-                       "voice": "AI 歌曲（MiniMax）",
-                       "note": "fal.ai MiniMax Music 3 演唱",
-                       "fallback_reason": "", "fallback": False,
-                       "target_duration": target,
-                       "actual_duration": round(dur, 1),
-                       "duration_note": "", "eff_speed": 1.0},
-                      f, ensure_ascii=False)
-        print(f"歌曲完成，时长 {dur:.1f}s（目标 {target}s）", flush=True)
-    else:
-        def _do_tts(text, speed):
-            return tts(text, a.voice, speed, a.workdir,
-                       word_subs=a.word_subs, max_chars=st["max_chars"],
-                       sub_font=a.sub_font, shop=a.shop, address=a.address)
+    def _do_tts(text, speed):
+        return tts(text, a.voice, speed, a.workdir,
+                   word_subs=a.word_subs, max_chars=st["max_chars"],
+                   sub_font=a.sub_font, shop=a.shop, address=a.address)
 
-        try:
-            wav, sub, dur, tts_info = _do_tts(script, a.speed)
-        except Exception as e:
-            # 配音失败不继续合成：宁可明确报错，也不出无声成片。
-            sys.exit(f"配音失败，无法生成带声音的成片：{e}")
-        # ---- 成片时长强制达标（目标 ±2 秒）：配音实测时长说了算，
-        # 文案字数只是估算。重试：扩写一次、调语速最多两轮
-        #（先按比例算，再直接推到 0.7/1.5 上下限兜底）。
-        eff_speed = a.speed
-        dur_note = ""
-        expanded = False
-        if dur < target - 2:
-            # 1) 扩写文案再重配一次：按实测语速算缺口字数，补没用过的卖点句。
-            # 不再多加 10 字缓冲：整句粒度下多补一句就可能一次补过头
-            # （实测 30s 档补 67 字直接冲到 34.2s），少补的缺口调速能救回来。
-            cps = len(script) / dur if dur > 0 else 4.5
-            need_chars = int((target - dur) * cps)
-            extra = expansion_sentences(script, a.industry, need_chars,
-                                        eff_speed)
-            if extra:
-                expanded = True
-                script = insert_before_last(script, extra)
-                print(f"配音 {dur:.1f}s 比目标 {target}s 短，扩写文案补"
-                      f" {sum(len(s) for s in extra)} 字再配一次", flush=True)
-                print("扩写后文案：", script, flush=True)
-                try:
-                    wav, sub, dur, tts_info = _do_tts(script, eff_speed)
-                except Exception as e:
-                    sys.exit(f"配音失败，无法生成带声音的成片：{e}")
-        # 2) 调语速重配：最多四轮二分逼近。实测语速缩放不是线性的——句间停顿
-        # 不跟着语速变，按比例一步算不准（30s 档 1.14 倍速只从 34.2s 降到
-        # 33.1s），所以记下“偏长/偏短”的两个语速边界取中点，几轮贴到目标。
-        lo = None  # 试过、还偏长的语速下界（还得再快）
-        hi = None  # 试过、还偏短的语速上界（还得再慢）
-        if dur > target + 2:
-            lo = eff_speed
-        elif dur < target - 2:
-            hi = eff_speed
-        for _round in range(4):
-            if abs(dur - target) <= 2:
-                break
-            if lo is not None and hi is not None:
-                ns = round((lo + hi) / 2, 2)
-            elif lo is not None:
-                ns = min(1.5, round(lo * 1.25, 2))
-            elif hi is not None:
-                ns = max(0.7, round(hi * 0.8, 2))
-            else:
-                break
-            if abs(ns - eff_speed) < 0.01:
-                break
-            eff_speed = ns
-            print(f"时长 {dur:.1f}s（目标 {target}s），语速调到 "
-                  f"{eff_speed:.2f} 再配一次", flush=True)
+    try:
+        wav, sub, dur, tts_info = _do_tts(script, a.speed)
+    except Exception as e:
+        # 配音失败不继续合成：宁可明确报错，也不出无声成片。
+        sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+    # ---- 成片时长强制达标（目标 ±2 秒）：配音实测时长说了算，
+    # 文案字数只是估算。重试：扩写一次、调语速最多两轮
+    #（先按比例算，再直接推到 0.7/1.5 上下限兜底）。
+    eff_speed = a.speed
+    dur_note = ""
+    expanded = False
+    if dur < target - 2:
+        # 1) 扩写文案再重配一次：按实测语速算缺口字数，补没用过的卖点句。
+        # 不再多加 10 字缓冲：整句粒度下多补一句就可能一次补过头
+        # （实测 30s 档补 67 字直接冲到 34.2s），少补的缺口调速能救回来。
+        cps = len(script) / dur if dur > 0 else 4.5
+        need_chars = int((target - dur) * cps)
+        extra = expansion_sentences(script, a.industry, need_chars,
+                                    eff_speed)
+        if extra:
+            expanded = True
+            script = insert_before_last(script, extra)
+            print(f"配音 {dur:.1f}s 比目标 {target}s 短，扩写文案补"
+                  f" {sum(len(s) for s in extra)} 字再配一次", flush=True)
+            print("扩写后文案：", script, flush=True)
             try:
                 wav, sub, dur, tts_info = _do_tts(script, eff_speed)
             except Exception as e:
                 sys.exit(f"配音失败，无法生成带声音的成片：{e}")
-            if dur > target + 2:
-                lo = eff_speed if lo is None else max(lo, eff_speed)
-            elif dur < target - 2:
-                hi = eff_speed if hi is None else min(hi, eff_speed)
-        if abs(dur - target) > 2:
-            reasons = []
-            if dur < target:
-                if eff_speed <= 0.7:
-                    reasons.append("语速已到 0.7 下限")
-                if not expanded:
-                    reasons.append("文案补无可补")
-            else:
-                if eff_speed >= 1.5:
-                    reasons.append("语速已到 1.5 上限")
-            dur_note = (f"已尽量贴合目标时长：实际 {dur:.1f} 秒"
-                        f"（目标 {target} 秒）"
-                        + (f"，{'、'.join(reasons)}" if reasons else ""))
-            print("提示：" + dur_note, flush=True)
-        # 把“实际用的哪个音色、有没有回退、时长贴合情况”写进 workdir，
-        # 供网页端在结果页明示。
-        # （只靠日志里的“配音完成”一行，页面轮询是看不到回退的。）
-        with open(os.path.join(a.workdir, "tts_info.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump({
-                "requested": a.voice,
-                "backend": tts_info["backend"],
-                "voice": tts_info["voice"],
-                "note": tts_info["note"],
-                "fallback_reason": tts_info.get("fallback_reason", ""),
-                "fallback": (tts_info["backend"] == "piper"
-                             and a.voice in EDGE_VOICES),
-                "target_duration": target,
-                "actual_duration": round(dur, 1),
-                "duration_note": dur_note,
-                "eff_speed": round(eff_speed, 2),
-            }, f, ensure_ascii=False)
-        print(f"配音完成，时长 {dur:.1f}s（目标 {target}s，"
-              f"{tts_info['note']}）", flush=True)
+    # 2) 调语速重配：最多四轮二分逼近。实测语速缩放不是线性的——句间停顿
+    # 不跟着语速变，按比例一步算不准（30s 档 1.14 倍速只从 34.2s 降到
+    # 33.1s），所以记下“偏长/偏短”的两个语速边界取中点，几轮贴到目标。
+    lo = None  # 试过、还偏长的语速下界（还得再快）
+    hi = None  # 试过、还偏短的语速上界（还得再慢）
+    if dur > target + 2:
+        lo = eff_speed
+    elif dur < target - 2:
+        hi = eff_speed
+    for _round in range(4):
+        if abs(dur - target) <= 2:
+            break
+        if lo is not None and hi is not None:
+            ns = round((lo + hi) / 2, 2)
+        elif lo is not None:
+            ns = min(1.5, round(lo * 1.25, 2))
+        elif hi is not None:
+            ns = max(0.7, round(hi * 0.8, 2))
+        else:
+            break
+        if abs(ns - eff_speed) < 0.01:
+            break
+        eff_speed = ns
+        print(f"时长 {dur:.1f}s（目标 {target}s），语速调到 "
+              f"{eff_speed:.2f} 再配一次", flush=True)
+        try:
+            wav, sub, dur, tts_info = _do_tts(script, eff_speed)
+        except Exception as e:
+            sys.exit(f"配音失败，无法生成带声音的成片：{e}")
+        if dur > target + 2:
+            lo = eff_speed if lo is None else max(lo, eff_speed)
+        elif dur < target - 2:
+            hi = eff_speed if hi is None else min(hi, eff_speed)
+    if abs(dur - target) > 2:
+        reasons = []
+        if dur < target:
+            if eff_speed <= 0.7:
+                reasons.append("语速已到 0.7 下限")
+            if not expanded:
+                reasons.append("文案补无可补")
+        else:
+            if eff_speed >= 1.5:
+                reasons.append("语速已到 1.5 上限")
+        dur_note = (f"已尽量贴合目标时长：实际 {dur:.1f} 秒"
+                    f"（目标 {target} 秒）"
+                    + (f"，{'、'.join(reasons)}" if reasons else ""))
+        print("提示：" + dur_note, flush=True)
+    # 把“实际用的哪个音色、有没有回退、时长贴合情况”写进 workdir，
+    # 供网页端在结果页明示。
+    # （只靠日志里的“配音完成”一行，页面轮询是看不到回退的。）
+    with open(os.path.join(a.workdir, "tts_info.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({
+            "requested": a.voice,
+            "backend": tts_info["backend"],
+            "voice": tts_info["voice"],
+            "note": tts_info["note"],
+            "fallback_reason": tts_info.get("fallback_reason", ""),
+            "fallback": (tts_info["backend"] == "piper"
+                         and a.voice in EDGE_VOICES),
+            "target_duration": target,
+            "actual_duration": round(dur, 1),
+            "duration_note": dur_note,
+            "eff_speed": round(eff_speed, 2),
+        }, f, ensure_ascii=False)
+    print(f"配音完成，时长 {dur:.1f}s（目标 {target}s，"
+          f"{tts_info['note']}）", flush=True)
     # 句子边界（字幕行起止时间 + 文本）：自动剪辑按句子切镜头，
     # 画面匹配按句子文本配镜头。
     sentences = [(s, e, t) for (s, e, t) in sub_line_times(sub)]
-    if is_song:
-        # 歌曲模式：歌本身就是音乐，BGM 用静音，不再另外配乐。
-        bgm = silence_wav(dur, a.workdir)
-    elif a.bgm == "none":
+    if a.bgm == "none":
         # 无 BGM：用静音轨代替，成片只有配音，方便用户自己后期配乐
         bgm = silence_wav(dur, a.workdir)
     elif a.bgm == "auto":
