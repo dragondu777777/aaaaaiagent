@@ -1411,7 +1411,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "copy_styles": {"visit": "探店口播",
                                                    "owner": "店主自述",
                                                    "promo": "优惠促销",
-                                                   "product": "产品介绍"}})
+                                                   "product": "产品介绍",
+                                                   "song": "歌曲"}})
         if path == "/api/tongkuan/list":
             return self.send_json({"items": load_tongkuan_store()})
         if path == "/api/remix/list":
@@ -2368,7 +2369,7 @@ class Handler(BaseHTTPRequestHandler):
             params["voice"] = "huayan"
         if params["bgm"] not in BGM_STYLES:
             params["bgm"] = "auto"
-        if params["copy_style"] not in ("visit", "owner", "promo", "product"):
+        if params["copy_style"] not in ("visit", "owner", "promo", "product", "song"):
             params["copy_style"] = "visit"
         media = [x for x in files if x[0] in ("images", "media")]
         if not params["shop"]:
