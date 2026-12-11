@@ -1622,7 +1622,7 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
           "再给出视频顶部钩子标题，分两行：第一行一句反差或悬念式短句"
           "（不超过12字），第二行一句结论或好处（不超过12字），像"
           "“好家不是样板间 / 住着舒服才值钱”这样，第一行抓眼球，"
-          "第二行点出好处。"
+          "第二行点出好处。钩子标题两行都不要标点、不要斜杠，只留文字。"
           "只输出 JSON：{\"script\": \"...\", \"titles\": [\"...\", \"...\", \"...\"], "
           "\"hook_title\": [\"...\", \"...\"]}"
     )
@@ -1632,7 +1632,9 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
     obj = _doubao_json(text)
     script = obj["script"].strip()
     titles = [t.strip() for t in obj.get("titles", []) if t.strip()][:3]
-    hook = [h.strip() for h in obj.get("hook_title", []) if h.strip()][:2]
+    hook = [_strip_punct(h).strip()
+            for h in obj.get("hook_title", []) if h.strip()][:2]
+    hook = [h for h in hook if h]
     if not script:
         raise ValueError("豆包返回空文案")
     # 字数偏差只记日志提示，不强制截断（截断会断句）。
@@ -2172,7 +2174,7 @@ def _ass_escape(s):
 # l1/b1 是第一行（抓眼球）的字色/底框色，l2/b2 是第二行（点好处）。
 # “金字”是金白各一半：第一行金色、第二行白色，都配黑底。
 HOOK_SCHEMES = [
-    {"label": "金字", "l1": "0xFFB800", "b1": "0x000000",
+    {"label": "淡黄", "l1": "0xFFE9A8", "b1": "0x000000",
      "l2": "0xFFFFFF", "b2": "0x000000"},
     {"label": "白字", "l1": "0xFFFFFF", "b1": "0x000000",
      "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
@@ -3327,6 +3329,14 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     # （半透明毛玻璃/无底框描边）和配色（鲜艳色或黑白，不用棕黄）每次
     # 随机换，免得每条都一个样；有衬线字体文件时用衬线（更像参考图的
     # 高级感），没有就用黑体。选中的样式写进 hook_style.json，页面明示。
+    if hook_title:
+        # 顶部钩子不要标点、不要斜杠：两行都只留文字（“茉莉开花 /
+        # 好看更好吃”这种样式），标点和 / 都去掉再画，AI、模板、
+        # 自定义三种来源都一样。
+        hook_title = [_strip_punct(h).strip() for h in hook_title]
+        hook_title = [h for h in hook_title if h]
+        if not hook_title:
+            hook_title = None
     if hook_title:
         align = random.choice(["center", "left"])
         bg = random.choice(["glass", "naked"])
