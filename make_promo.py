@@ -3168,15 +3168,18 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry, sentences=None, sub_style="classic",
              bgm_volume=0.5, hook_title=None, sub_font="sans"):
     """合成画面。
-    视频素材自动剪辑：按配音句子切镜头、场景切换点就近贴合、每镜头缓慢
-    推镜、镜头间 0.3s 淡入淡出；照片保持原有 zoompan 推镜。
+    一段素材就是一个镜头：视频连续播完一个运镜（推近/拉远/左移/
+    右移轮换），不按句子切成几段再拼回去；照片保持原有 zoompan 推镜。
+    不同素材之间 0.3s 淡入淡出转场；同一段视频里连着的两段才硬切。
     字幕样式：classic 直接用原字幕；其余样式重写成带样式的 .ass。
     bgm_volume 是混音时 BGM 的音量（配音版默认 0.5，页面滑条 0–100%；
     纯音乐版传 1.0，让音乐顶上去）。
     hook_title 是顶部钩子标题（1–2 行）：第一行抓眼球，第二行点好处，
     字色只留黑/白/金/灰四种、配色每次随机；不传则沿用老样子“店名 · 行业标签”单行条。
     sub_font 是字幕字体（sans 黑体 / serif 宋体 / kuaile 快乐体），
-    字体文件没装时自动回退黑体。"""
+    字体文件没装时自动回退黑体。
+    画面柔和：淡入淡出链后加一层轻调色（降对比、提亮、饱和稍加、
+    极轻微柔焦），去手机直出的生硬感；标题和字幕后加，不受影响。"""
     ind = INDUSTRIES.get(industry, INDUSTRIES[DEFAULT_INDUSTRY])
     colors = ind["colors"]
     sub_fontname = resolve_sub_font(sub_font)
@@ -3187,44 +3190,20 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     # 匹配不到关键词就按原顺序播，不报错。
     sentences = [(s[0], s[1], s[2] if len(s) > 2 else "")
                  for s in (sentences or [])]
-    # ---- 规划镜头：每段素材 -> 若干 (kind, media_idx, display, src_start, dir)
+    # ---- 规划镜头：一段素材就是一个镜头，不切。
+    # 一个视频按句子切成几段再拼回去，每段运镜方向还不一样（推近/
+    # 拉远/左移/右移轮换），切点处画面一跳一跳的，看着就是“中断”、
+    # 不连贯。整段连续播、一个运镜到底，才自然丝滑。
+    # 不同素材之间用 0.3s 淡入淡出转场（不同画面叠化是正常转场，
+    # 不像同一画面叠自己那样出重影）。
     segments = []
     dirs = ["in", "out", "left", "right"]
     di = 0
     for i, path in enumerate(media):
-        slot_start = i * per
         ext = os.path.splitext(path)[1].lower()
-        if ext in VIDEO_EXTS:
-            src_dur = probe_duration(path) or per
-            cuts_src = detect_scenes(path)
-            # 源视频循环播放时，切换点在每个循环里重复出现
-            if src_dur > 0 and per > src_dur:
-                import math
-                extra = []
-                for k in range(1, math.ceil(per / src_dur)):
-                    extra += [c + k * src_dur for c in cuts_src]
-                cuts_src = sorted(cuts_src + extra)
-            bounds = sorted(s - slot_start for (s, _e, _t) in sentences
-                            if slot_start < s < slot_start + per)
-            cuts = plan_video_shots(src_dur, per, cuts_src, bounds)
-            pts = [0.0] + cuts + [per]
-            t = 0.0
-            for k in range(len(pts) - 1):
-                d = pts[k + 1] - pts[k]
-                # 素材比格子短要循环时，第二圈起错开起点（每圈偏移
-                # 37%），别让同一段画面按原顺序再播一遍，看着像重复。
-                if src_dur > 0 and t >= src_dur:
-                    loop_n = int(t // src_dur)
-                    off = (loop_n * src_dur * 0.37) % src_dur
-                    src_start = (t % src_dur + off) % src_dur
-                else:
-                    src_start = t
-                segments.append(("video", i, d, src_start, dirs[di % 4]))
-                di += 1
-                t += d
-        else:
-            segments.append(("photo", i, per, 0.0, dirs[di % 4]))
-            di += 1
+        segments.append((("video" if ext in VIDEO_EXTS else "photo"),
+                         i, per, 0.0, dirs[di % 4]))
+        di += 1
     print(f"自动剪辑：{len(media)} 段素材 -> {len(segments)} 个镜头 "
           f"（视频 {sum(1 for s in segments if s[0] == 'video')} 个，"
           f"照片 {sum(1 for s in segments if s[0] == 'photo')} 个）",
@@ -3237,18 +3216,23 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
               encoding="utf-8") as f:
         json.dump(match_info, f, ensure_ascii=False)
     # ---- 渲染每段（非最后一段多编一点，供淡入淡出重叠用，总时长不变）
-    # 过渡方式：全部硬切（0.05s，基本就是一帧）。之前只给连续镜头
-    # 用硬切、换素材还留 0.3s 淡入淡出，但实测换素材时两边画面常常
-    # 很像（同一家店、同一个人），0.3s 叠化照样出重影；短视频本来
-    # 就适合硬切，干净利落，不留重影的口子。
+    # 过渡方式：不同素材之间用 0.3s 淡入淡出，转场自然丝滑；
+    # 只有同一段视频里连着的两段（后段起点 = 前段起点 + 时长）
+    # 才用硬切（0.05s），避免同一画面叠自己出重影。现在一段视频
+    # 就是一个镜头，同源连着的情况基本不会出现，留作兜底。
     m = len(segments)
     HARD_XFADE = 0.05
 
     def _trans_dur(j):
-        """第 j 段到第 j+1 段的过渡时长：全部硬切。"""
+        """第 j 段到第 j+1 段的过渡时长。"""
         if j + 1 >= m:
             return 0.0
-        return HARD_XFADE
+        k0, i0, d0, s0, _ = segments[j]
+        k1, i1, _d1, s1, _ = segments[j + 1]
+        if k0 == "video" and k1 == "video" and i0 == i1:
+            if abs(s1 - (s0 + d0)) <= 0.05:
+                return HARD_XFADE
+        return XFADE_DUR
 
     trans = [_trans_dur(j) for j in range(m - 1)]
     inputs = []
