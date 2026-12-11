@@ -133,6 +133,21 @@
         display:flex;align-items:center;justify-content:center;color:var(--brand)}
   .upload .big{font-size:15px;font-weight:600;color:var(--ink)}
   .upload .small{font-size:12px;color:var(--faint);margin-top:3px}
+  /* ---------- 文件选择：美化上传框（各页的 input[type=file] 都用它） ---------- */
+  .filepick{display:flex;align-items:center;gap:11px;width:100%;padding:12px 14px;
+    border:1.5px dashed #c9cde0;border-radius:14px;background:#fafaff;cursor:pointer;
+    font-family:inherit;text-align:left;transition:.15s}
+  .filepick:hover{border-color:var(--brand);background:var(--brand-soft)}
+  .filepick:active{transform:scale(.985)}
+  .filepick .fp-ic{flex:none;width:38px;height:38px;border-radius:11px;background:var(--grad);
+    color:#fff;display:flex;align-items:center;justify-content:center}
+  .filepick .fp-tx{flex:1;min-width:0}
+  .filepick .fp-tx b{display:block;font-size:14px;font-weight:700;color:var(--ink)}
+  .filepick .fp-tx i{display:block;font-style:normal;font-size:12px;color:var(--faint);
+    margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .filepick.has-file{border-style:solid;border-color:var(--brand);background:var(--brand-soft)}
+  .filepick.has-file .fp-tx i{color:var(--brand)}
+  .filepick-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
   .dots{display:flex;gap:5px;justify-content:center;margin-top:12px}
   .dots i{width:22px;height:4px;border-radius:2px;background:#e7eaee}
   .dots i.on{background:var(--grad)}
@@ -703,7 +718,11 @@
           <span id="recHttpHint" style="font-size:12px;color:var(--faint)">想直接在网页里录音，请用 https 地址打开本页（黑窗口里有 https 开头的“手机录音”地址，第一次点“高级→继续前往”），或继续用手机录音机录好再上传。</span>
         </div>
         <div class="row">
-          <input type="file" id="cloneFile" accept="audio/*,video/*" style="font-size:13px">
+          <input type="file" id="cloneFile" accept="audio/*,video/*" class="filepick-input" data-fp>
+          <label class="filepick" for="cloneFile">
+            <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+            <span class="fp-tx"><b>点击选择录音或视频</b><i class="fp-name">未选择文件</i></span>
+          </label>
         </div>
         <div class="row">
           <input type="text" id="cloneName" placeholder="给这个音色起个名字，比如：我的声音" maxlength="20">
@@ -755,7 +774,13 @@
   <div class="card">
     <div class="step"><span class="n">1b</span><span class="t">或者直接传视频文件</span>
       <span class="hint">抖音 App 里保存视频，再传上来拆，不走链接、最稳</span></div>
-    <div class="mt"><input type="file" id="tkFile" accept="video/*" style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="tkFile" accept="video/*" class="filepick-input" data-fp>
+      <label class="filepick" for="tkFile">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择视频文件</b><i class="fp-name">未选择文件</i></span>
+      </label>
+    </div>
     <div class="row" style="margin-top:10px;display:flex;gap:8px;align-items:center">
       <button type="button" class="btn-pri" id="tkFileGo">上传并拆解</button>
       <span id="tkFileProg" style="font-size:13px;color:var(--sub)"></span>
@@ -896,11 +921,23 @@
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">传人物照片</span>
       <span class="hint">模特穿着衣服的全身照，脸和身体都要拍进去</span></div>
-    <div class="mt"><input type="file" id="rmPhoto" accept="image/*" style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="rmPhoto" accept="image/*" class="filepick-input" data-fp>
+      <label class="filepick" for="rmPhoto">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择人物照片</b><i class="fp-name">未选择文件</i></span>
+      </label>
+    </div>
     <div class="mt hidden" id="rmPhotoPrevWrap"><img id="rmPhotoPrev" style="width:90px;border-radius:8px;margin-top:6px" alt=""></div>
     <div class="step" style="margin-top:14px"><span class="n">2</span><span class="t">传动作视频</span>
       <span class="hint">抖音上保存的跳舞、摆姿势视频，10-15 秒最合适</span></div>
-    <div class="mt"><input type="file" id="rmMotion" accept="video/*" style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="rmMotion" accept="video/*" class="filepick-input" data-fp>
+      <label class="filepick" for="rmMotion">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择动作视频</b><i class="fp-name">未选择文件</i></span>
+      </label>
+    </div>
     <div id="rmCost" style="font-size:13px;color:var(--sub);margin-top:6px"></div>
     <div class="mt" style="display:flex;gap:6px;align-items:center">
       <span style="font-size:13px;color:var(--sub)">背景：</span>
@@ -933,7 +970,13 @@
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">准备模特</span>
       <span class="hint">传一张模特照片，AI 按这个人重新生成一张；也可以只写描述，让 AI 从零生成</span></div>
-    <div class="mt"><input type="file" id="tyPhoto" accept="image/*" style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="tyPhoto" accept="image/*" class="filepick-input" data-fp>
+      <label class="filepick" for="tyPhoto">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择模特照片</b><i class="fp-name">未选择文件</i></span>
+      </label>
+    </div>
     <div class="mt hidden" id="tyPhotoPrevWrap"><img id="tyPhotoPrev" style="width:90px;border-radius:8px;margin-top:6px" alt=""></div>
     <div class="mt"><textarea id="tyModelPrompt" rows="2" placeholder="模特描述（可选）：例如 年轻女性，短发，休闲气质，全身站姿"></textarea></div>
     <div class="row" style="margin-top:8px;display:flex;gap:8px;align-items:center">
@@ -950,7 +993,13 @@
   <div class="card">
     <div class="step"><span class="n">2</span><span class="t">上传衣服和背景</span>
       <span class="hint">前面传衣服（上衣、裤子…可多张），最后 1 张传背景环境图；只传衣服也可以</span></div>
-    <div class="mt"><input type="file" id="tyGarment" accept="image/*" multiple style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="tyGarment" accept="image/*" multiple class="filepick-input">
+      <label class="filepick" for="tyGarment">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择衣服和背景图</b><i class="fp-name">可多选 · 前面是衣服，最后一张是背景</i></span>
+      </label>
+    </div>
     <div class="mt" id="tyGarmentList"></div>
     <label style="display:flex;gap:6px;align-items:center;font-size:13px;color:var(--sub);margin-top:8px">
       <input type="checkbox" id="tyBgLast" checked> 最后一张是背景图
@@ -984,7 +1033,13 @@
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">上传单品图</span>
       <span class="hint">3–8 张，每件 2.5 秒，配音乐就能发</span></div>
-    <div class="mt"><input type="file" id="colFiles" accept="image/*" multiple style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="colFiles" accept="image/*" multiple class="filepick-input">
+      <label class="filepick" for="colFiles">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择单品图</b><i class="fp-name">可多选 · 3–8 张</i></span>
+      </label>
+    </div>
     <div class="mt" id="colList"></div>
     <div class="mt"><div class="lbl">背景音乐</div>
       <div class="seg" id="colBgmSeg">
@@ -1018,7 +1073,13 @@
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">上传图片</span>
       <span class="hint">1–4 张；单图主推用 1 张，拼图用 2–4 张</span></div>
-    <div class="mt"><input type="file" id="poFiles" accept="image/*" multiple style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="poFiles" accept="image/*" multiple class="filepick-input">
+      <label class="filepick" for="poFiles">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择图片</b><i class="fp-name">可多选 · 1–4 张</i></span>
+      </label>
+    </div>
     <div class="mt" id="poList"></div>
     <div class="mt"><div class="lbl">版式</div>
       <div class="seg" id="poLayoutSeg">
@@ -1073,7 +1134,13 @@
       <span class="hint">1 张，拍得越清楚效果越好</span></div>
     <div class="mt"><div class="lbl">生成引擎</div>
       <div class="seg" id="vgProviderSeg"></div></div>
-    <div class="mt"><input type="file" id="vgFile" accept="image/*" style="font-size:13px"></div>
+    <div class="mt">
+      <input type="file" id="vgFile" accept="image/*" class="filepick-input" data-fp>
+      <label class="filepick" for="vgFile">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择图片</b><i class="fp-name">未选择文件</i></span>
+      </label>
+    </div>
     <div class="mt" id="vgPreview"></div>
     <div class="mt"><div class="lbl">运镜效果</div>
       <div class="seg" id="vgMotionSeg" style="flex-wrap:wrap">
@@ -1315,6 +1382,20 @@ document.querySelectorAll("[data-view]").forEach(el => {
 });
 $("heroCta").onclick = () => { showView("media"); setTimeout(() => $("filesImg").click(), 450); };
 $("hotbar").onclick = () => showView("tongkuan");
+
+/* 美化文件选择框：选了文件后把文件名显示在框里，框变实线蓝紫 */
+document.querySelectorAll('input[type="file"][data-fp]').forEach(inp => {
+  inp.addEventListener("change", () => {
+    const lab = document.querySelector(`label[for="${inp.id}"]`);
+    if (!lab) return;
+    const nameEl = lab.querySelector(".fp-name");
+    if (inp.files.length && nameEl) {
+      nameEl.textContent = inp.files.length === 1
+        ? inp.files[0].name : `已选 ${inp.files.length} 个文件`;
+      lab.classList.add("has-file");
+    }
+  });
+});
 
 function renderTemplates() {
   const html = TEMPLATES.map((t, i) => `
