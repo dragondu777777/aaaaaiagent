@@ -66,6 +66,14 @@ DEYI_FONT_FILE = os.path.join(FONTS_DIR, "SmileySans-Oblique.ttf")
 HUANGYOU_FONT_FILE = os.path.join(FONTS_DIR,
                                   "ZCOOLQingKeHuangYou-Regular.ttf")
 WENKAI_FONT_FILE = os.path.join(FONTS_DIR, "LXGWWenKai-Regular.ttf")
+# 顶部钩子标题专用的另外三款字体（只给钩子用，不进字幕下拉，
+# 和字幕字体不重复；都是免费可商用 OFL，可子集化分发）：
+# 站酷小薇 LOGO 体（展示风、醒目）、马善政毛笔（毛笔书法感）、
+# 志莽行书（行书手写感）。文件是可选的依赖，见 fonts/ 下同名文件，
+# 没放进来时自动跳过，不报错。
+XIAOWEI_FONT_FILE = os.path.join(FONTS_DIR, "ZCOOLXiaoWei-Regular.ttf")
+MASHANZHENG_FONT_FILE = os.path.join(FONTS_DIR, "MaShanZheng-Regular.ttf")
+ZHIMANGXING_FONT_FILE = os.path.join(FONTS_DIR, "ZhiMangXing-Regular.ttf")
 # 字幕字体选项：key → （字体族名，字体文件）。族名是 libass/fontconfig
 # 认的名字，文件要在 FONTS_DIR 里（subtitles 滤镜的 fontsdir 指过去）。
 # 文件没装进来时自动回退到黑体，不报错。
@@ -2168,20 +2176,21 @@ def _ass_escape(s):
     return s.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
-# 顶部钩子配色（每次随机一种）：字色只留黑、白、金、灰四种，
-# 金色要是金色、不能是黄色（不用亮黄 0xFFD60A 那种）；底框只用
-# 半透明黑/白（0.45 不透明度），不要红底黑底蓝底那种实色底框。
-# l1/b1 是第一行（抓眼球）的字色/底框色，l2/b2 是第二行（点好处）。
-# “金字”是金白各一半：第一行金色、第二行白色，都配黑底。
+# 顶部钩子配色（每次随机一种）。淡黄的黄色要深一点、是可爱的浅黄
+#（0xFFD966，不用太淡的 0xFFE9A8）；白字是纯白不交叉；黑字是黑和
+# 浅黄交叉；灰字是灰和白交叉。底框只用半透明黑/白（0.45 不透明度），
+# 不要红底黑底蓝底那种实色底框。l1/b1 是第一行（抓眼球）的字色/
+# 底框色，l2/b2 是第二行（点好处）。每行两段色交叉画：第一行前半
+# l1、后半 l2，第二行前半 l2、后半 l1；白字两行都是白，就不交叉。
 HOOK_SCHEMES = [
-    {"label": "淡黄", "l1": "0xFFE9A8", "b1": "0x000000",
+    {"label": "淡黄", "l1": "0xFFD966", "b1": "0x000000",
      "l2": "0xFFFFFF", "b2": "0x000000"},
     {"label": "白字", "l1": "0xFFFFFF", "b1": "0x000000",
-     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
-    {"label": "黑字", "l1": "0x1A1A1A", "b1": "0xFFFFFF",
      "l2": "0xFFFFFF", "b2": "0x000000"},
+    {"label": "黑字", "l1": "0x1A1A1A", "b1": "0xFFFFFF",
+     "l2": "0xFFD966", "b2": "0x000000"},
     {"label": "灰字", "l1": "0xA8A8A8", "b1": "0x000000",
-     "l2": "0x1A1A1A", "b2": "0xFFFFFF"},
+     "l2": "0xFFFFFF", "b2": "0x000000"},
 ]
 
 
@@ -3346,11 +3355,19 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         align = random.choice(["center", "left"])
         bg = random.choice(["glass", "naked"])
         scheme = random.choice(HOOK_SCHEMES)
-        # 钩子字体每次随机换：黑体、衬线（宋体）。快乐体只给下面的字幕用，
-        # 顶部不用。没装衬线时只用黑体，保证不报错。
+        # 钩子字体每次随机换：黑体、宋体、小薇、毛笔、行书（5 种）。
+        # 快乐体、得意黑、黄油体、文楷只给下面的字幕用，顶部不用，
+        # 和字幕字体不重复。小薇/毛笔/行书没装时自动跳过，只用装了的；
+        # 衬线没装时只用黑体，保证不报错。
         hook_fonts = [(FONT_FILE, "sans")]
         if os.path.exists(SERIF_FONT_FILE):
             hook_fonts.append((SERIF_FONT_FILE, "serif"))
+        if os.path.exists(XIAOWEI_FONT_FILE):
+            hook_fonts.append((XIAOWEI_FONT_FILE, "xiaowei"))
+        if os.path.exists(MASHANZHENG_FONT_FILE):
+            hook_fonts.append((MASHANZHENG_FONT_FILE, "mashanzheng"))
+        if os.path.exists(ZHIMANGXING_FONT_FILE):
+            hook_fonts.append((ZHIMANGXING_FONT_FILE, "zhimangxing"))
         hook_font, hook_font_label = random.choice(hook_fonts)
         # 行内两段色：每行画两次 drawtext（前半一个色，后半另一个色）。
         # 中文字符等宽 1em，行宽 = 字数 × 字号，位置算得准，不用 PIL
