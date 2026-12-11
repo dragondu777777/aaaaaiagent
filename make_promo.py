@@ -1465,13 +1465,26 @@ def split_short_sentences(text, max_chars=15):
 
 
 def build_ssml(text, speed=1.0):
-    """文案 → SSML：短句之间加 300ms 停顿，整体语速跟 speed 走。
+    """文案 → SSML：停顿跟着标点走，不再每句都停 300ms。
+    句末（。！？）停 300ms，句中逗号（，、；：…）只停 150ms，
+    念出来有轻重缓急，像人说话而不是报数；短句也放宽到 20 字，
+    减少生硬的切口。
     只对支持 SSML 的 CosyVoice 音色用；<speak rate> 范围 [0.5, 2]，
     与现有语速 0.7–1.5 对得上。"""
-    sents = split_short_sentences(text)
+    sents = split_short_sentences(text, max_chars=20)
     esc = lambda s: (s.replace("&", "&amp;").replace("<", "&lt;")
                      .replace(">", "&gt;"))
-    body = '<break time="300ms"/>'.join(esc(s) for s in sents)
+    parts = []
+    for s in sents:
+        parts.append(esc(s))
+        last = s[-1] if s else ""
+        if last in "。！？":
+            parts.append('<break time="300ms"/>')
+        else:
+            parts.append('<break time="150ms"/>')
+    if parts:
+        parts.pop()  # 末尾不需要停顿
+    body = "".join(parts)
     return (f'<speak rate="{min(max(float(speed), 0.5), 2.0):.2f}">'
             f"{body}</speak>")
 
@@ -1601,7 +1614,9 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
         "硬性要求：只能使用下面给出的信息，禁止编造价格、优惠、地址、"
         "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。"
         f"店名「{shop}」是完整名称，写进文案时保持它完整出现，不要把它"
-        "拆成两半、不要在店名中间断句或加标点。\n\n"
+        "拆成两半、不要在店名中间断句或加标点。"
+        + (f"地址「{address}」也是完整信息，提到时保持完整出现，"
+           "不要在地址中间断句或加标点。\n\n" if address else "\n\n")
         + "\n".join(facts)
         + "\n\n另外给出3个发布标题，每个不超过20字。"
           "再给出视频顶部钩子标题，分两行：第一行一句反差或悬念式短句"
@@ -2175,47 +2190,60 @@ def _strip_punct(text):
                    if not unicodedata.category(ch).startswith("P"))
 
 
+def _protected_list(shop):
+    """把受保护的短语统一成列表：店名、地址这类完整信息，字幕里
+    不可拆。传单个字符串、列表都行，空的去掉。"""
+    if not shop:
+        return []
+    if isinstance(shop, (list, tuple)):
+        return [s for s in shop if s]
+    return [shop]
+
+
 def _merge_shop_name(words, shop):
-    """店名在字幕里不可拆：把词流里店名出现的每处拼成一个词单元。
-    CosyVoice/Edge 会把店名拆成多个字/词，直接按字数硬切行时容易把
-    店名从中间劈开（比如“俏厨娘”一行、“劈柴院”下一行）。先把店名那
-    几段词合并成一个单元（起止时间取首尾词的时间），断行只在词与词
-    之间发生，店名就不会被拆开。店名为空、或全文里没出现，就原样返回。
-    个别词横跨店名边界时（词里既有店名又有别的字），整个词并进单元，
-    单元会比店名略长一点，但店名本身一定完整。"""
-    if not shop or not words:
+    """店名/地址在字幕里不可拆：把词流里它们出现的每处拼成一个词单元。
+    CosyVoice/Edge 会把店名、地址拆成多个字/词，直接按字数硬切行时
+    容易把它们从中间劈开（比如“俏厨娘”一行、“劈柴院”下一行）。
+    先把那几段词合并成一个单元（起止时间取首尾词的时间），断行只在
+    词与词之间发生，它们就不会被拆开。没出现就原样返回。
+    个别词横跨边界时（词里既有受保护短语又有别的字），整个词并进
+    单元，单元会比短语略长一点，但短语本身一定完整。
+    shop 可传单个字符串或字符串列表（店名、地址都传进来）。"""
+    phrases = _protected_list(shop)
+    if not phrases or not words:
         return words
     full = "".join(w["text"] for w in words)
-    if shop not in full:
-        return words
     spans = []
     pos = 0
     for w in words:
         n = len(w["text"])
         spans.append((pos, pos + n))
         pos += n
-    occ = []
-    start = 0
-    while True:
-        j = full.find(shop, start)
-        if j < 0:
-            break
-        occ.append((j, j + len(shop)))
-        start = j + len(shop)
-    in_shop = [False] * len(words)
-    for (s, e) in occ:
-        for k, (ws, we) in enumerate(spans):
-            if ws < e and we > s:
-                in_shop[k] = True
+    in_prot = [False] * len(words)
+    for phrase in phrases:
+        if phrase not in full:
+            continue
+        start = 0
+        while True:
+            j = full.find(phrase, start)
+            if j < 0:
+                break
+            e = j + len(phrase)
+            for k, (ws, we) in enumerate(spans):
+                if ws < e and we > j:
+                    in_prot[k] = True
+            start = e
+    if not any(in_prot):
+        return words
     out = []
     i = 0
     while i < len(words):
-        if not in_shop[i]:
+        if not in_prot[i]:
             out.append(words[i])
             i += 1
             continue
         j = i
-        while j < len(words) and in_shop[j]:
+        while j < len(words) and in_prot[j]:
             j += 1
         group = words[i:j]
         out.append({"text": "".join(w["text"] for w in group),
@@ -2313,18 +2341,21 @@ def write_plain_ass(words, dur, workdir, colors, max_chars=14,
 
 
 def _safe_cut(c, cut_at, shop):
-    """硬切点别落在店名内部：落在店名里就挪到店名前（店名在开头就挪到
-    店名后），保证店名不被劈开。店名比切点还长时没法挪，原样返回。"""
-    if not shop or len(shop) > cut_at:
-        return cut_at
-    j = c.find(shop)
-    while j >= 0:
-        if j < cut_at < j + len(shop):
-            if j > 0:
-                return j
-            nxt = j + len(shop)
-            return nxt if nxt < len(c) else cut_at
-        j = c.find(shop, j + 1)
+    """硬切点别落在受保护短语（店名、地址）内部：落在里面就挪到
+    短语前（短语在开头就挪到短语后），保证它们不被劈开。
+    短语比切点还长时没法挪，原样返回。shop 可传单个字符串或列表。"""
+    phrases = _protected_list(shop)
+    for phrase in phrases:
+        if not phrase or len(phrase) > cut_at:
+            continue
+        j = c.find(phrase)
+        while j >= 0:
+            if j < cut_at < j + len(phrase):
+                if j > 0:
+                    return j
+                nxt = j + len(phrase)
+                return nxt if nxt < len(c) else cut_at
+            j = c.find(phrase, j + 1)
     return cut_at
 
 
@@ -2994,16 +3025,20 @@ def piper_tts(text, voice, speed, workdir):
 
 
 def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
-        sub_font="sans", shop=None):
+        sub_font="sans", shop=None, address=None):
     """配音总入口。返回 (wav, 字幕路径, 时长, info)。
     优先级：CosyVoice（已配 key 时）→ Edge → Piper；任一环节失败都
     自动回退下一后端，并在 info['note'] 写明实际用的后端/音色，不静默。
     max_chars：字幕单行最长字数（按字幕样式定），写字幕时就按它切行。
-    断句：所有后端共用——文案先拆成 ≤15 字短句再送配音，念出来有停顿。"""
+    断句：所有后端共用——文案先拆成 ≤15 字短句再送配音，念出来有停顿。
+    shop、address：店名和地址，字幕断行时都不可拆（拼成一个词单元）。"""
+    protected = [s for s in (shop, address) if s]
     info = {"backend": "piper", "voice": voice, "note": ""}
     notes = []  # 前面后端失败的原因，成功时一并写进结果页，不静默。
     # 断句优化：长句拆短（只加标点、不改词），所有后端都受益。
-    plain = "".join(split_short_sentences(text))
+    # 短句放宽到 20 字，停顿跟着标点走（build_ssml 里句末 300ms、
+    # 句中 150ms），念出来更像人说话，不是一字一顿报数。
+    plain = "".join(split_short_sentences(text, max_chars=20))
     if is_cosy_voice(voice):
         try:
             wav, words, dur = cosyvoice_tts(plain, voice, speed, workdir)
@@ -3013,15 +3048,15 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
                 sub = write_plain_ass(words, dur, workdir, None,
                                      max_chars=max_chars,
                                      fontname=resolve_sub_font(sub_font),
-                                     shop=shop)
+                                     shop=protected)
                 base = f"CosyVoice 配音（{label}），字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
-                                              max_chars=max_chars, shop=shop)
+                                              max_chars=max_chars, shop=protected)
                 base = f"CosyVoice 配音（{label}），整句字幕"
             else:
                 sub = write_sentence_srt(plain, dur, workdir,
-                                         max_chars=max_chars, shop=shop)
+                                         max_chars=max_chars, shop=protected)
                 base = (f"CosyVoice 配音（{label}），"
                         "词级时间戳缺失，改用整句字幕")
             info["note"] = "；".join(notes + [base]) if notes else base
@@ -3040,16 +3075,16 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
                 sub = write_plain_ass(words, dur, workdir, None,
                                      max_chars=max_chars,
                                      fontname=resolve_sub_font(sub_font),
-                                     shop=shop)
+                                     shop=protected)
                 base = "Edge 配音，字幕"
             elif words:
                 sub = sentence_srt_from_words(words, dur, workdir,
-                                              max_chars=max_chars, shop=shop)
+                                              max_chars=max_chars, shop=protected)
                 base = "Edge 配音，整句字幕（按词级时间切句）"
             else:
                 # 有音频、没词级时间戳：音频照用，字幕改整句，不回退 Piper。
                 sub = write_sentence_srt(plain, dur, workdir,
-                                         max_chars=max_chars, shop=shop)
+                                         max_chars=max_chars, shop=protected)
                 base = "Edge 配音成功，词级时间戳缺失，改用整句字幕"
             info["note"] = "；".join(notes + [base]) if notes else base
             wav = normalize_voice_loudness(wav, workdir)
@@ -3062,7 +3097,7 @@ def tts(text, voice, speed, workdir, word_subs="auto", max_chars=14,
     # Piper 失败直接抛错：不要出一条无声成片，调用方会把原因写进日志/页面。
     wav, dur = piper_tts(plain, voice, speed, workdir)
     sub = write_sentence_srt(plain, dur, workdir, max_chars=max_chars,
-                             shop=shop)
+                             shop=protected)
     info.update(backend="piper", voice=voice)
     base = "Piper 离线配音，整句字幕"
     info["note"] = "；".join(notes + [base]) if notes else base
@@ -3166,7 +3201,8 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name,
 
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry, sentences=None, sub_style="classic",
-             bgm_volume=0.5, hook_title=None, sub_font="sans"):
+             bgm_volume=0.5, hook_title=None, sub_font="sans",
+             address=""):
     """合成画面。
     一段素材就是一个镜头：视频连续播完一个运镜（推近/拉远/左移/
     右移轮换），不按句子切成几段再拼回去；照片保持原有 zoompan 推镜。
@@ -3184,7 +3220,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     colors = ind["colors"]
     sub_fontname = resolve_sub_font(sub_font)
     sub = restyle_sub(sub, sub_style, workdir, fontname=sub_fontname,
-                      shop=shop)
+                      shop=[s for s in (shop, address) if s])
     per = dur / len(media)
     # 句子统一成 (start, end, text)：老调用只传 (start, end) 时文本为空，
     # 匹配不到关键词就按原顺序播，不报错。
@@ -3223,18 +3259,32 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     m = len(segments)
     HARD_XFADE = 0.05
 
-    def _trans_dur(j):
-        """第 j 段到第 j+1 段的过渡时长。"""
+    # 转场方式：每次随机换一种，别每条都一个淡入淡出。都是自然耐看的，
+    # 不用花哨的：fade 叠化、wipe 左右推、slide 左右滑、smooth 柔和滑、
+    # fadeblack 过黑、circleopen 圆圈展开、hblur 横向模糊过渡。
+    # fade 出现两次，权重高一点，出现得更常。
+    TRANSITIONS = ["fade", "fade", "wipeleft", "wiperight",
+                   "slideleft", "slideright", "smoothleft",
+                   "smoothright", "fadeblack", "circleopen", "hblur"]
+
+    def _trans(j):
+        """第 j 段到第 j+1 段的过渡：(时长, 方式)。
+        不同素材之间 0.3s、随机一种转场；同一段视频里连着的两段
+        才用硬切（0.05s 叠化），避免同一画面叠自己出重影。"""
         if j + 1 >= m:
-            return 0.0
+            return (0.0, "fade")
         k0, i0, d0, s0, _ = segments[j]
         k1, i1, _d1, s1, _ = segments[j + 1]
         if k0 == "video" and k1 == "video" and i0 == i1:
             if abs(s1 - (s0 + d0)) <= 0.05:
-                return HARD_XFADE
-        return XFADE_DUR
+                return (HARD_XFADE, "fade")
+        return (XFADE_DUR, random.choice(TRANSITIONS))
 
-    trans = [_trans_dur(j) for j in range(m - 1)]
+    trans = [_trans(j) for j in range(m - 1)]
+    if trans:
+        print("转场：" + "、".join(
+            f"{i + 1}→{i + 2} {name}" for i, (_d, name) in enumerate(trans)),
+            flush=True)
     inputs = []
     for path in media:
         ext = os.path.splitext(path)[1].lower()
@@ -3244,7 +3294,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
             inputs += ["-i", rel(path)]
     filters = []
     for j, (kind, idx, disp, src_start, _d) in enumerate(segments):
-        enc = disp + (trans[j] if j < m - 1 else 0.0)
+        enc = disp + (trans[j][0] if j < m - 1 else 0.0)
         if kind == "video":
             filters.append(
                 _video_shot_filter(idx, src_start, enc, _d) + f"[v{j}]")
@@ -3260,8 +3310,9 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     cum = segments[0][2]
     for j in range(1, m):
         nxt = f"x{j}"
-        parts.append(f"[{cur}][v{j}]xfade=transition=fade:"
-                     f"duration={trans[j - 1]:.2f}:offset={cum:.3f}[{nxt}]")
+        tdur, tname = trans[j - 1]
+        parts.append(f"[{cur}][v{j}]xfade=transition={tname}:"
+                     f"duration={tdur:.2f}:offset={cum:.3f}[{nxt}]")
         cur = nxt
         cum += segments[j][2]
     vchain = ";".join(parts) + f";[{cur}]"
@@ -3277,7 +3328,6 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     # 随机换，免得每条都一个样；有衬线字体文件时用衬线（更像参考图的
     # 高级感），没有就用黑体。选中的样式写进 hook_style.json，页面明示。
     if hook_title:
-        import random
         align = random.choice(["center", "left"])
         bg = random.choice(["glass", "naked"])
         scheme = random.choice(HOOK_SCHEMES)
@@ -3816,7 +3866,7 @@ def main():
     def _do_tts(text, speed):
         return tts(text, a.voice, speed, a.workdir,
                    word_subs=a.word_subs, max_chars=st["max_chars"],
-                   sub_font=a.sub_font, shop=a.shop)
+                   sub_font=a.sub_font, shop=a.shop, address=a.address)
 
     try:
         wav, sub, dur, tts_info = _do_tts(script, a.speed)
@@ -3931,7 +3981,8 @@ def main():
              a.shop, a.price, a.industry,
              sentences=sentences, sub_style=used_style,
              bgm_volume=min(max(a.bgm_volume, 0.0), 1.0),
-             hook_title=hook_title, sub_font=a.sub_font)
+             hook_title=hook_title, sub_font=a.sub_font,
+             address=a.address)
     # 成片兜底检查：必须有音频轨，否则明确报错。
     r = subprocess.run(
         [FFPROBE, "-v", "error", "-select_streams", "a",
