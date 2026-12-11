@@ -3211,7 +3211,15 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
             t = 0.0
             for k in range(len(pts) - 1):
                 d = pts[k + 1] - pts[k]
-                segments.append(("video", i, d, t, dirs[di % 4]))
+                # 素材比格子短要循环时，第二圈起错开起点（每圈偏移
+                # 37%），别让同一段画面按原顺序再播一遍，看着像重复。
+                if src_dur > 0 and t >= src_dur:
+                    loop_n = int(t // src_dur)
+                    off = (loop_n * src_dur * 0.37) % src_dur
+                    src_start = (t % src_dur + off) % src_dur
+                else:
+                    src_start = t
+                segments.append(("video", i, d, src_start, dirs[di % 4]))
                 di += 1
                 t += d
         else:
@@ -3228,8 +3236,26 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     with open(os.path.join(workdir, "match_info.json"), "w",
               encoding="utf-8") as f:
         json.dump(match_info, f, ensure_ascii=False)
-    # ---- 渲染每段（非最后一段多编 0.3s，供淡入淡出重叠用，总时长不变）
+    # ---- 渲染每段（非最后一段多编一点，供淡入淡出重叠用，总时长不变）
+    # 过渡方式：前后两段是同一段视频里连着的（后一段起点 = 前一段
+    # 起点 + 时长），说明只是按句子切了一刀，画面是连续的，用硬切
+    # （0.05s，基本就是一帧），0.3s 淡入淡出会把两帧叠出重影；
+    # 换素材、跳段、循环回头时才用 0.3s 淡入淡出。
     m = len(segments)
+    HARD_XFADE = 0.05
+
+    def _trans_dur(j):
+        """第 j 段到第 j+1 段的过渡时长。"""
+        if j + 1 >= m:
+            return 0.0
+        k0, i0, d0, s0, _ = segments[j]
+        k1, i1, _d1, s1, _ = segments[j + 1]
+        if k0 == "video" and k1 == "video" and i0 == i1:
+            if abs(s1 - (s0 + d0)) <= 0.05:
+                return HARD_XFADE
+        return XFADE_DUR
+
+    trans = [_trans_dur(j) for j in range(m - 1)]
     inputs = []
     for path in media:
         ext = os.path.splitext(path)[1].lower()
@@ -3239,7 +3265,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
             inputs += ["-i", rel(path)]
     filters = []
     for j, (kind, idx, disp, src_start, _d) in enumerate(segments):
-        enc = disp + (XFADE_DUR if j < m - 1 else 0.0)
+        enc = disp + (trans[j] if j < m - 1 else 0.0)
         if kind == "video":
             filters.append(
                 _video_shot_filter(idx, src_start, enc, _d) + f"[v{j}]")
@@ -3249,14 +3275,14 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
                 f"[{idx}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
                 f"crop={W}:{H},zoompan=z='min(1+0.0012*on,1.12)':d={frames}:"
                 f"s={W}x{H}:fps=30,setsar=1[v{j}]")
-    # ---- 镜头间淡入淡出（xfade），过渡点 = 前面各段显示时长之和
+    # ---- 镜头间过渡（xfade），过渡点 = 前面各段显示时长之和
     parts = list(filters)
     cur = "v0"
     cum = segments[0][2]
     for j in range(1, m):
         nxt = f"x{j}"
         parts.append(f"[{cur}][v{j}]xfade=transition=fade:"
-                     f"duration={XFADE_DUR:.2f}:offset={cum:.3f}[{nxt}]")
+                     f"duration={trans[j - 1]:.2f}:offset={cum:.3f}[{nxt}]")
         cur = nxt
         cum += segments[j][2]
     vchain = ";".join(parts) + f";[{cur}]"
