@@ -3390,75 +3390,6 @@ def drawtext_filter(text_file, y, fontsize, color, box_color, workdir, name,
     return s
 
 
-def _hex_rgb(h):
-    """0xRRGGBB → (r, g, b)。"""
-    v = int(h, 16)
-    return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
-
-
-def render_hook_image(hook_title, workdir, align, bg, scheme, hook_font):
-    """把两行钩子标题画成一张透明 PNG（宽 720），返回 PNG 路径。
-    每行两段颜色：第一行前半用 l1、后半用 l2；第二行前半用 l2、
-    后半用 l1。淡黄方案就是第一行前半淡黄、后半白，第二行前半白、
-    后半淡黄——不是一行一个色，是行内两段色交叉。
-    玻璃底框：每行背后半透明底框（不透明度 0.45）；无底框：描边+阴影。
-    行按 align 排（居中/居左）；PNG 顶对应视频 y=48，调用方 overlay
-    到 (0, 48)。字号沿用原来的自适应公式。"""
-    from PIL import Image, ImageDraw, ImageFont
-    lines = hook_title[:2]
-    # 字号：行越长字越小，保证不溢出（和原来 drawtext 的公式一致）。
-    fs = [max(30, min(56, 660 // max(len(lines[0]), 1)))]
-    if len(lines) > 1:
-        fs.append(max(28, min(46, 660 // max(len(lines[1]), 1))))
-    box_h = 24 if bg == "glass" else 0
-    # 每行相对 y（PNG 顶 = 视频 y=48）：第一行 0，第二行隔一行高+间距。
-    ys = [0]
-    if len(lines) > 1:
-        ys.append(fs[0] + box_h + 16)
-    total_h = ys[-1] + fs[-1] + 28
-    img = Image.new("RGBA", (W, total_h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    cols = [(_hex_rgb(scheme["l1"]), _hex_rgb(scheme["b1"])),
-            (_hex_rgb(scheme["l2"]), _hex_rgb(scheme["b2"]))]
-    for li, line in enumerate(lines):
-        fsize = fs[li]
-        try:
-            font = ImageFont.truetype(hook_font, fsize)
-        except Exception:
-            font = ImageFont.truetype(FONT_FILE, fsize)
-        half = (len(line) + 1) // 2
-        part_a, part_b = line[:half], line[half:]
-        # 本行主色 / 另一行主色：第一行 (l1, l2)，第二行 (l2, l1)。
-        c1, c2 = cols[li][0], cols[1 - li][0]
-        w_a = int(d.textlength(part_a, font=font))
-        w_b = int(d.textlength(part_b, font=font))
-        total_w = w_a + w_b
-        x0 = (W - total_w) // 2 if align == "center" else 28
-        y = ys[li]
-        box_c = cols[li][1]
-        if bg == "glass":
-            d.rectangle([x0 - 12, y - 12, x0 + total_w + 12,
-                         y + fsize + 12],
-                        fill=box_c + (115,))
-        # 无底框时描边要和字色反色才看得清：黑字配白边，其他配黑边。
-        def _draw(text, x, color):
-            border = (255, 255, 255) if color == (26, 26, 26) \
-                else (0, 0, 0)
-            if bg != "glass":
-                d.text((x + 2, y + 2), text, font=font, fill=(0, 0, 0, 255),
-                       stroke_width=3, stroke_fill=(0, 0, 0))
-                d.text((x, y), text, font=font, fill=color + (255,),
-                       stroke_width=3, stroke_fill=border + (255,))
-            else:
-                d.text((x, y), text, font=font, fill=color + (255,))
-        _draw(part_a, x0, c1)
-        if part_b:
-            _draw(part_b, x0 + w_a, c2)
-    out = os.path.join(workdir, "hook.png")
-    img.save(out)
-    return out
-
-
 def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
              shop, price, industry, sentences=None, sub_style="classic",
              bgm_volume=0.5, hook_title=None, sub_font="sans",
@@ -3474,8 +3405,9 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
     每行两段颜色交叉——第一行前半主色、后半另一行色，第二行反过来
     （淡黄方案：第一行前半淡黄、后半白，第二行前半白、后半淡黄）；
     字色只留黑/白/淡黄/灰四种、配色每次随机；不传则沿用老样子
-    “店名 · 行业标签”单行条。钩子画成透明 PNG 再贴上去（drawtext
-    一个滤镜只能一个色，做不出行内两段色）。
+    “店名 · 行业标签”单行条。行内两段色用两次 drawtext 实现
+    （中文等宽 1em，行宽 = 字数 × 字号，位置算得准），不用 PIL，
+    Windows 便携 Python 没装 Pillow 也能跑。
     sub_font 是字幕字体（sans 黑体 / serif 宋体 / kuaile 快乐体），
     字体文件没装时自动回退黑体。
     画面柔和：淡入淡出链后加一层轻调色（降对比、提亮、饱和稍加、
@@ -3609,19 +3541,64 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         if os.path.exists(SERIF_FONT_FILE):
             hook_fonts.append((SERIF_FONT_FILE, "serif"))
         hook_font, hook_font_label = random.choice(hook_fonts)
-        # 钩子画成一张透明 PNG 再贴上去：每行要两段颜色（行内交叉），
-        # drawtext 一个滤镜只能一个色，做不到；PIL 按字量宽度画才准。
-        hook_png = render_hook_image(hook_title, workdir, align, bg,
-                                     scheme, hook_font)
-        hook_input_idx = len(media)
-        # 单张图直接 -i 就行，overlay 会把它贴满全程；加 -loop 1
-        # 反而让 FFmpeg 分不清时长、一直跑不完。
-        inputs += ["-i", rel(hook_png)]
-        # 注意：vchain 末尾已经是“;[soft]”（上一个滤镜的输出标号），
-        # 直接跟第二个输入 [N:v] 就行；再写一个 [soft] 会变成 3 个
-        # 输入，overlay 只要 2 个会报错。
-        vchain += (f"[{hook_input_idx}:v]overlay=0:48:format=yuv420[vt];")
-        cur = "vt"
+        # 行内两段色：每行画两次 drawtext（前半一个色，后半另一个色）。
+        # 中文字符等宽 1em，行宽 = 字数 × 字号，位置算得准，不用 PIL
+        #（Windows 便携 Python 没装 Pillow，import PIL 会直接报错）。
+        # 玻璃底框：先画一个 drawbox 盖住整行，再贴两段字；
+        # 无底框：两段字描边+阴影。
+        y1 = 48
+        fs1 = max(30, min(56, 660 // max(len(hook_title[0]), 1)))
+        box_h = 24 if bg == "glass" else 0
+        l1, b1 = scheme["l1"], scheme["b1"]
+        l2, b2 = scheme["l2"], scheme["b2"]
+
+        def _hook_line(line, y, fs, c_first, c_second, box_color, tag):
+            """画一行两段色：前半 c_first，后半 c_second。
+            注意 vchain 的接法：vchain 末尾如果是“;[soft]”（没有结尾
+            分号），下一个滤镜不写 [cur] 前缀，直接跟在 [soft] 后面；
+            如果末尾是“[vt];”（有结尾分号），就要写 [cur] 前缀，
+            否则滤镜拿不到输入。按末尾有没有分号来判断，最稳。"""
+            nonlocal vchain, cur
+            n = len(line)
+            half = (n + 1) // 2
+            part_a, part_b = line[:half], line[half:]
+            total_w = n * fs
+            x0 = (W - total_w) // 2 if align == "center" else 28
+
+            def _append(filt):
+                nonlocal vchain, cur
+                if vchain.endswith(";"):
+                    vchain += f"[{cur}]{filt}[vt];"
+                else:
+                    vchain += f"{filt}[vt];"
+                cur = "vt"
+
+            if bg == "glass":
+                _append(f"drawbox=x={x0 - 12}:y={y - 12}:"
+                        f"w={total_w + 24}:h={fs + 24}:"
+                        f"color={box_color}@0.45:t=fill")
+            for part, color, xa, suffix in (
+                    (part_a, c_first, x0, "a"),
+                    (part_b, c_second, x0 + half * fs, "b")):
+                if not part:
+                    continue
+                # 无底框时描边要和字色反色才看得清：黑字配白边，其他配黑边。
+                border = ("0xFFFFFF" if color == "0x1A1A1A"
+                          else "0x000000")
+                kw = dict(box=False, align="left", x_margin=xa,
+                          fontfile=hook_font)
+                if bg != "glass":
+                    kw.update(borderw=3, bordercolor=border,
+                              shadowcolor="0x000000")
+                _append(drawtext_filter(part, y, fs, color, box_color,
+                                        workdir, f"hook_{tag}{suffix}.txt",
+                                        **kw))
+
+        _hook_line(hook_title[0], y1, fs1, l1, l2, b1, "1")
+        if len(hook_title) > 1:
+            y2 = y1 + fs1 + box_h + 16
+            fs2 = max(28, min(46, 660 // max(len(hook_title[1]), 1)))
+            _hook_line(hook_title[1], y2, fs2, l2, l1, b2, "2")
         with open(os.path.join(workdir, "hook_style.json"), "w",
                   encoding="utf-8") as f:
             json.dump({"align": align, "bg": bg, "scheme": scheme["label"],
