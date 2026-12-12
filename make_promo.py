@@ -1466,32 +1466,50 @@ def download_douyin(link, workdir):
     os.makedirs(workdir, exist_ok=True)
     attempts = []
     cookiefile = os.path.join(BASE, "cookies.txt")
+    cookie_state = "没找到 cookies.txt"
     if os.path.exists(cookiefile):
-        attempts.append({"cookiefile": cookiefile})
-    attempts.append({"cookiesfrombrowser": ("firefox",)})
-    attempts.append({})
-    last_err = None
+        try:
+            with open(cookiefile, encoding="utf-8",
+                      errors="ignore") as fh:
+                content = fh.read()
+            if "douyin" in content:
+                cookie_state = "cookies.txt 在，里面有抖音记录"
+            else:
+                cookie_state = ("cookies.txt 在，但里面没有抖音记录"
+                                "（导出时要在 douyin.com 页面上点导出）")
+        except OSError:
+            cookie_state = "cookies.txt 在但读不了"
+        attempts.append(("cookies.txt", {"cookiefile": cookiefile}))
+    attempts.append(("Firefox 自动取",
+                     {"cookiesfrombrowser": ("firefox",)}))
+    attempts.append(("不带 cookies", {}))
+    tried = []
     info = None
-    for extra in attempts:
+    for label, extra in attempts:
         try:
             info = _download_douyin_once(link, workdir, extra)
             break
         except Exception as e:
-            last_err = e
+            tried.append(f"{label}：{str(e)[:120]}")
             if not _is_cookie_error(str(e)):
                 raise RuntimeError(
                     f"抖音视频拉取失败：{e}——请检查链接是否能打开、"
                     "视频是否公开；换个链接再试")
             continue
     if not info:
+        try:
+            ver = yt_dlp.version.__version__
+        except Exception:  # noqa
+            ver = "未知"
         raise RuntimeError(
-            "抖音要新鲜的浏览器 cookies 才能拉这条视频，自动取行不通："
-            "Chrome 和新版 Edge 的 cookies 加密后程序解不开，登录了也白搭。"
-            "两条路：① 电脑浏览器打开 douyin.com，用 “Get cookies.txt "
-            "LOCALLY” 扩展导出 cookies.txt，放到 promo-video 文件夹（和 "
-            "启动.bat 同级），重启服务后再试；② 装个 Firefox，在里面登录"
-            "抖音再试（Firefox 的 cookies 能自动读出来）；③ 不想折腾就"
-            "直接传视频文件拆解（一键生同款页面里有上传入口）")
+            f"抖音链接拉不下来（yt-dlp {ver}；{cookie_state}）。"
+            "试过：" + "；".join(tried) + "。"
+            "处理办法：① 电脑浏览器打开 douyin.com 登录，用 "
+            "“Get cookies.txt LOCALLY” 扩展在抖音页面上导出 "
+            "cookies.txt，放到 promo-video 文件夹（和启动.bat 同级），"
+            "重启服务再试；② 装 Firefox 并在里面登录抖音再试；"
+            "③ 不想折腾就直接传视频文件拆解（一键生同款页面里有"
+            "上传入口）")
     path = None
     for f in sorted(os.listdir(workdir)):
         if f.startswith("source.") and f.lower().endswith(
