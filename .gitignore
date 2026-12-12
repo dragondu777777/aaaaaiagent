@@ -22,3 +22,12 @@ web/remix/
 web/remix.json
 web/tryon/
 web/tryon.json
+web/collection/
+web/collection.json
+web/poster/
+web/poster.json
+web/videogen/
+web/videogen.json
+web/oral/
+web/oral.json
+web/oral_avatars.json

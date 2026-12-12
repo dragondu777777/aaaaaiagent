@@ -704,6 +704,211 @@ def viggle_download_url(url, out_path):
     raise RuntimeError(f"Viggle 文件下载失败：{last_err}")
 
 
+# ---------- AI 口播（HeyGen 照片数字人，Avatar IV） ----------
+# 依据：HeyGen 官方文档 + 帮助中心价目（2026-12-12 核对）——
+# POST /v3/avatars 用一张正脸照片建数字人（$1.32/次，建好可复用，
+# 照片版没有授权流程，但只能用本人或同意了的照片）；POST /v3/videos
+# 生成口播视频，照片版 $2.31/分钟 ≈ ¥0.28/秒，按实际秒数计费，
+# 720p/1080p 同价；音频可自备（先 POST /v3/assets 上传，再传
+# audio_asset_id），所以能用咱们自己的配音和克隆音色；
+# expressiveness 控制动作幅度（默认 low，要活泼传 high），
+# motion_prompt 可用自然语言指挥手势。API 是预付钱包按量付费，
+# 最低充值 $5、无订阅，余额 12 个月过期；没免费额度。
+# 配置在 config.json 里配（heygen_api_key），或设环境变量
+# HEYGEN_API_KEY；绝不进仓库。key 在 platform.heygen.com/api-keys 建。
+HEYGEN_BASE = "https://api.heygen.com"
+HEYGEN_TIMEOUT = 60
+# 成本估算（页面提示用）：建数字人 $1.32，生成 $2.31/分钟，汇率按 7.2
+HEYGEN_AVATAR_YUAN = 9.5
+HEYGEN_PER_SECOND_YUAN = 0.28
+
+
+def load_heygen():
+    """HeyGen 配置：api_key。没配返回 ""。"""
+    cfg = {}
+    p = os.path.join(BASE, "config.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+    return (os.environ.get("HEYGEN_API_KEY")
+            or cfg.get("heygen_api_key") or "").strip()
+
+
+def _heygen_key():
+    key = load_heygen()
+    if not key:
+        raise RuntimeError(
+            "还没配 HeyGen：去 heygen.com 注册、给 API 钱包充值（最低 "
+            "$5），在 platform.heygen.com/api-keys 建 API Key，填进 "
+            "config.json（heygen_api_key），重启服务就能用")
+    return key
+
+
+def _heygen_data(resp_json):
+    """v3 响应一般包一层 data；没包就原样返回。"""
+    if isinstance(resp_json, dict) and isinstance(
+            resp_json.get("data"), dict):
+        return resp_json["data"]
+    return resp_json if isinstance(resp_json, dict) else {}
+
+
+def _heygen_check(r, what):
+    """非 2xx 转中文报错，带上原文方便定位。"""
+    if r.status_code in (200, 201):
+        return
+    if r.status_code == 401:
+        raise RuntimeError("HeyGen key 不对：检查 config.json 里的 "
+                           "heygen_api_key 是否填错")
+    if r.status_code in (402, 403):
+        raise RuntimeError(f"HeyGen {what}被拒（{r.status_code}，多半是"
+                           "钱包余额不足）：去 HeyGen 平台充值后再试。"
+                           f"原文：{r.text[:200]}")
+    if r.status_code == 429:
+        raise RuntimeError("HeyGen 请求太频繁被限流（429），等一会儿再试")
+    raise RuntimeError(f"HeyGen {what}失败（{r.status_code}）："
+                       + r.text[:300])
+
+
+def heygen_upload_asset(path):
+    """上传文件（照片/音频）到 HeyGen，返回 asset_id。"""
+    import requests
+    key = _heygen_key()
+    ext = os.path.splitext(path)[1].lower()
+    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".png": "image/png", ".webp": "image/webp",
+            ".wav": "audio/wav", ".mp3": "audio/mpeg",
+            ".m4a": "audio/mp4"}.get(ext, "application/octet-stream")
+    try:
+        with open(path, "rb") as fh:
+            r = requests.post(
+                HEYGEN_BASE + "/v3/assets",
+                headers={"x-api-key": key},
+                files={"file": (os.path.basename(path), fh, mime)},
+                timeout=300)
+    except Exception as e:
+        raise RuntimeError(f"HeyGen 上传文件失败（网络）：{e}")
+    _heygen_check(r, "上传文件")
+    d = _heygen_data(r.json())
+    asset_id = d.get("id") or d.get("asset_id") or ""
+    if not asset_id:
+        raise RuntimeError("HeyGen 上传文件失败：没拿到 asset_id，原文："
+                           + r.text[:200])
+    return asset_id
+
+
+def heygen_create_photo_avatar(asset_id, name):
+    """用已上传的照片建数字人，返回 (avatar_id, group_id)。
+    建一次 $1.32，avatar_id 存下来以后复用，不重复收费。
+    只能用本人或同意了的照片。"""
+    import requests
+    key = _heygen_key()
+    body = {"type": "photo", "name": name or "数字人",
+            "file": {"type": "asset_id", "asset_id": asset_id}}
+    try:
+        r = requests.post(HEYGEN_BASE + "/v3/avatars",
+                          headers={"x-api-key": key,
+                                   "Content-Type": "application/json"},
+                          json=body, timeout=HEYGEN_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"HeyGen 建数字人失败（网络）：{e}")
+    _heygen_check(r, "建数字人")
+    d = _heygen_data(r.json())
+    item = d.get("avatar_item") or {}
+    group = d.get("avatar_group") or {}
+    avatar_id = item.get("id") or d.get("avatar_id") or d.get("id") or ""
+    if not avatar_id:
+        raise RuntimeError("HeyGen 建数字人失败：没拿到 avatar_id，原文："
+                           + r.text[:300])
+    return avatar_id, group.get("id") or ""
+
+
+def heygen_avatar_status(look_id):
+    """查数字人建好没有：返回 (status, preview_url, error)。
+    status: processing/completed/failed。"""
+    import requests
+    key = _heygen_key()
+    try:
+        r = requests.get(HEYGEN_BASE + f"/v3/avatars/looks/{look_id}",
+                         headers={"x-api-key": key},
+                         timeout=HEYGEN_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"HeyGen 查数字人状态失败（网络）：{e}")
+    _heygen_check(r, "查数字人状态")
+    d = _heygen_data(r.json())
+    err = d.get("error") or {}
+    err_text = err.get("message") if isinstance(err, dict) else str(err)
+    return (d.get("status") or "", d.get("preview_image_url") or "",
+            err_text or "")
+
+
+def heygen_create_video(avatar_id, audio_asset_id):
+    """提交口播视频：数字人 + 自备音频 → video_id。
+    9:16 竖版、720p（1080p 同价，需要再改），动作幅度拉满，
+    指挥它自然地带手势说话。"""
+    import requests
+    key = _heygen_key()
+    body = {"type": "avatar", "avatar_id": avatar_id,
+            "audio_asset_id": audio_asset_id,
+            "aspect_ratio": "9:16", "resolution": "720p",
+            "expressiveness": "high",
+            "motion_prompt": "Speak naturally and warmly like a shop "
+                             "owner talking to customers, with lively "
+                             "hand gestures, natural head movement "
+                             "and friendly facial expressions."}
+    try:
+        r = requests.post(HEYGEN_BASE + "/v3/videos",
+                          headers={"x-api-key": key,
+                                   "Content-Type": "application/json"},
+                          json=body, timeout=HEYGEN_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"HeyGen 提交口播失败（网络）：{e}")
+    _heygen_check(r, "提交口播")
+    d = _heygen_data(r.json())
+    video_id = d.get("video_id") or d.get("id") or ""
+    if not video_id:
+        raise RuntimeError("HeyGen 提交口播失败：没拿到 video_id，原文："
+                           + r.text[:300])
+    return video_id
+
+
+def heygen_video_status(video_id):
+    """查口播视频状态：返回 (status, video_url, error)。
+    status: waiting/pending/processing/completed/failed。"""
+    import requests
+    key = _heygen_key()
+    try:
+        r = requests.get(HEYGEN_BASE + f"/v3/videos/{video_id}",
+                         headers={"x-api-key": key},
+                         timeout=HEYGEN_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError(f"HeyGen 查视频状态失败（网络）：{e}")
+    _heygen_check(r, "查视频状态")
+    d = _heygen_data(r.json())
+    err = d.get("error") or d.get("failure_reason") or ""
+    if isinstance(err, dict):
+        err = err.get("message") or str(err)
+    return (d.get("status") or "", d.get("video_url") or "", err or "")
+
+
+def heygen_download(url, out_path):
+    """下载成品 MP4。链接是临时签名链接，拿到就存本地。"""
+    import requests
+    try:
+        r = requests.get(url, timeout=300, stream=True)
+    except Exception as e:
+        raise RuntimeError(f"HeyGen 下载视频失败（网络）：{e}")
+    if r.status_code != 200:
+        raise RuntimeError(f"HeyGen 下载视频失败（{r.status_code}）")
+    with open(out_path, "wb") as f:
+        for chunk in r.iter_content(chunk_size=1 << 20):
+            if chunk:
+                f.write(chunk)
+    return out_path
+
+
 # ---------- AI 换装（豆包 Seedream 4.0，走火山方舟图片接口） ----------
 # 依据：火山方舟官方图片生成 API（2026-12-09 核对）——POST
 # /api/v3/images/generations，model 直接填模型名
@@ -3576,6 +3781,42 @@ def make_collection(items, bgm_style, shop, industry, workdir, out):
              shop, "", industry, sentences=None, sub_style="classic",
              bgm_volume=1.0)
     return out
+
+
+def burn_subtitles(video_path, sub_path, workdir, out_path, shop=None):
+    """把配音字幕烧到现成视频上（口播成片用）：样式和字体随机，
+    和素材库成片一个路子。失败抛 RuntimeError，调用方决定要不要
+    退回无字幕版（钱已经花了，别因为字幕丢了整条视频）。"""
+    style = resolve_sub_style("auto")
+    font_key = resolve_sub_font_key("auto")
+    fontname = resolve_sub_font(font_key)
+    styled = restyle_sub(sub_path, style, workdir, fontname=fontname,
+                         shop=[shop] if shop else None)
+    if style == "classic":
+        cst = SUB_STYLES["classic"]
+        if styled.lower().endswith(".ass"):
+            prim, sec = cst["primary"], cst["secondary"]
+            mv = cst["margin_v"]
+            fs, ol, sh = cst["fontsize"], cst["outline"], cst["shadow"]
+        else:
+            prim, sec = "&HFFFFFF", "&HFFFFFF"
+            mv, fs, ol, sh = 65, 15, 1, 0
+        force = (f"force_style='FontName={fontname},FontSize={fs},Bold=1,"
+                 f"PrimaryColour={prim},SecondaryColour={sec},"
+                 f"OutlineColour=&H80000000,Outline={ol},Shadow={sh},"
+                 f"MarginV={mv},Alignment=2'")
+    else:
+        force = f"force_style='FontName={fontname}'"
+    vf = f"subtitles='{rel(styled)}':fontsdir={rel(FONTS_DIR)}:{force}"
+    r = subprocess.run(
+        [FFMPEG, "-y", "-i", rel(video_path), "-vf", vf,
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
+         "-c:a", "copy", rel(out_path)],
+        capture_output=True, text=True, encoding="utf-8",
+        errors="replace", cwd=BASE)
+    if r.returncode != 0 or not os.path.exists(out_path):
+        raise RuntimeError("烧字幕失败：" + (r.stderr or "")[-500:])
+    return out_path, style, font_key
 
 
 POSTER_SIZES = {"3:4": (1080, 1440), "1:1": (1080, 1080)}

@@ -7,6 +7,7 @@
 启动： ./run.sh   或   python app.py
 默认监听 0.0.0.0:8765，手机连同一 Wi-Fi 后打开 http://<电脑IP>:8765
 """
+import hashlib
 import json
 import os
 import re
@@ -64,6 +65,11 @@ try:
     from make_promo import seedance_resolutions
     from make_promo import load_wan, wan_capabilities
     from make_promo import wan_submit, wan_status, wan_download
+    from make_promo import load_heygen, heygen_upload_asset
+    from make_promo import heygen_create_photo_avatar
+    from make_promo import heygen_avatar_status, heygen_create_video
+    from make_promo import heygen_video_status, heygen_download
+    from make_promo import tts as promo_tts, burn_subtitles
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -166,6 +172,33 @@ except Exception:  # noqa
 
     def wan_download(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法下载图生视频")
+
+    def load_heygen():  # noqa
+        return ""
+
+    def heygen_upload_asset(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做口播")
+
+    def heygen_create_photo_avatar(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做口播")
+
+    def heygen_avatar_status(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做口播")
+
+    def heygen_create_video(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做口播")
+
+    def heygen_video_status(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做口播")
+
+    def heygen_download(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做口播")
+
+    def promo_tts(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法配音")
+
+    def burn_subtitles(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法烧字幕")
 
     VIDEOGEN_MOTIONS = {}
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
@@ -613,6 +646,169 @@ def run_vg_job(jid, image_path, motion, duration, resolution,
     save_videogen_store(saved[:50])
     set_vg_job(jid, status="done", progress=100, message="生成完成",
                record_id=rid)
+
+
+# ---------- AI 口播：HeyGen 照片数字人 ----------
+# 商家传一张正脸照片建数字人（$1.32/次，存下来复用），文案走
+# 咱们自己的配音（CosyVoice/克隆音色），音频传给 HeyGen 对口型
+# （$2.31/分钟 ≈ ¥0.28/秒）。只能用本人或同意了的照片。
+ORAL_DIR = os.path.join(BASE, "oral")
+ORAL_STORE = os.path.join(BASE, "oral.json")
+ORAL_AVATARS_STORE = os.path.join(BASE, "oral_avatars.json")
+ORAL_POLL_SECONDS = 8
+ORAL_TIMEOUT_SECONDS = 15 * 60
+oral_jobs = {}
+oral_jobs_lock = threading.Lock()
+
+
+def set_oral_job(jid, **kw):
+    with oral_jobs_lock:
+        oral_jobs.setdefault(jid, {}).update(kw)
+        return dict(oral_jobs[jid])
+
+
+def get_oral_job(jid):
+    with oral_jobs_lock:
+        return dict(oral_jobs[jid]) if jid in oral_jobs else None
+
+
+def load_oral_store():
+    try:
+        with open(ORAL_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_oral_store(items):
+    _atomic_write_json(ORAL_STORE, {"items": items})
+
+
+def load_oral_avatars():
+    try:
+        with open(ORAL_AVATARS_STORE, encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_oral_avatars(items):
+    _atomic_write_json(ORAL_AVATARS_STORE, {"items": items})
+
+
+def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
+                 voice, burn_subs):
+    """口播在后台线程跑：配音 → （建数字人）→ 提交 → 轮询 → 下载
+    → 烧字幕。avatar_rec 有值就复用已建好的数字人，不重复收费；
+    新照片先按内容哈希找已建的，找不到才新建并存下来。"""
+    set_oral_job(jid, status="running", progress=5,
+                 message="正在配音…")
+    rid = uuid.uuid4().hex[:12]
+    rec_dir = os.path.join(ORAL_DIR, rid)
+    workdir = os.path.join(rec_dir, "work")
+    os.makedirs(workdir, exist_ok=True)
+    out_path = os.path.join(rec_dir, "video.mp4")
+    try:
+        wav, sub, dur, tts_info = promo_tts(
+            script, voice, 1.0, workdir, word_subs="auto",
+            max_chars=10)
+        set_oral_job(jid, progress=15, message="正在上传配音…")
+        audio_asset = heygen_upload_asset(wav)
+        if avatar_rec:
+            avatar_id = avatar_rec["avatar_id"]
+            shown_name = avatar_rec.get("name") or "数字人"
+        else:
+            with open(photo_path, "rb") as fh:
+                photo_hash = hashlib.sha256(fh.read()).hexdigest()
+            saved = load_oral_avatars()
+            hit = next((a for a in saved
+                        if a.get("photo_hash") == photo_hash), None)
+            if hit:
+                avatar_id = hit["avatar_id"]
+                shown_name = hit.get("name") or "数字人"
+                set_oral_job(jid, progress=25,
+                             message="这张照片建过数字人，直接复用…")
+            else:
+                set_oral_job(jid, progress=25,
+                             message="正在建数字人（首次约 ¥9.5）…")
+                photo_asset = heygen_upload_asset(photo_path)
+                avatar_id, group_id = heygen_create_photo_avatar(
+                    photo_asset, avatar_name or "数字人")
+                deadline = time.time() + 5 * 60
+                while True:
+                    if time.time() > deadline:
+                        raise RuntimeError(
+                            "数字人建了 5 分钟还没好，重做一次试试")
+                    status, _preview, err = heygen_avatar_status(
+                        avatar_id)
+                    if status == "completed":
+                        break
+                    if status == "failed":
+                        raise RuntimeError(
+                            "数字人没建起来："
+                            + (err or "照片审核没过，"
+                               "换一张正脸清楚的照片试试"))
+                    time.sleep(ORAL_POLL_SECONDS)
+                aid = uuid.uuid4().hex[:12]
+                photo_file = f"avatar_{aid}.jpg"
+                os.makedirs(ORAL_DIR, exist_ok=True)
+                shutil.copyfile(photo_path,
+                                os.path.join(ORAL_DIR, photo_file))
+                shown_name = avatar_name or "数字人"
+                saved.insert(0, {
+                    "id": aid, "avatar_id": avatar_id,
+                    "group_id": group_id, "name": shown_name,
+                    "photo": photo_file, "photo_hash": photo_hash,
+                    "created": int(time.time())})
+                save_oral_avatars(saved[:20])
+        set_oral_job(jid, progress=40,
+                     message="数字人正在说话生成中…")
+        video_id = heygen_create_video(avatar_id, audio_asset)
+        deadline = time.time() + ORAL_TIMEOUT_SECONDS
+        while True:
+            if time.time() > deadline:
+                raise RuntimeError("生成超时（15 分钟没出结果），重做一次")
+            status, video_url, err = heygen_video_status(video_id)
+            if status == "completed" and video_url:
+                break
+            if status == "failed":
+                raise RuntimeError(f"口播生成失败：{err or status}")
+            time.sleep(ORAL_POLL_SECONDS)
+        set_oral_job(jid, progress=85, message="正在下载视频…")
+        raw_path = os.path.join(workdir, "raw.mp4")
+        heygen_download(video_url, raw_path)
+        note = ""
+        if burn_subs:
+            set_oral_job(jid, progress=92, message="正在烧字幕…")
+            try:
+                burn_subtitles(raw_path, sub, workdir, out_path)
+            except BaseException as e:  # noqa
+                # 字幕烧不上也不能丢视频：钱已经花了，先给无字幕版
+                shutil.copyfile(raw_path, out_path)
+                note = f"字幕没烧上，先给无字幕版（{e}）"
+        else:
+            shutil.copyfile(raw_path, out_path)
+    except BaseException as e:  # noqa
+        log_traceback("oral")
+        shutil.rmtree(rec_dir, ignore_errors=True)
+        set_oral_job(jid, status="error", progress=0,
+                     message=f"口播失败：{e}")
+        return
+    real_dur = _probe_seconds(out_path) or float(dur)
+    rec = {"id": rid, "video": "video.mp4",
+           "duration": round(real_dur, 1),
+           "script": script[:60], "voice": voice,
+           "avatar_name": shown_name, "note": note,
+           "created": int(time.time())}
+    saved = load_oral_store()
+    saved.insert(0, rec)
+    save_oral_store(saved[:50])
+    set_oral_job(jid, status="done", progress=100,
+                 message="生成完成", record_id=rid)
 
 
 # ---------- AI 换装：Seedream 模特生成与试穿任务 ----------
@@ -1231,6 +1427,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        # 接口数据不许浏览器缓存：不然拉了更新页面还是旧数据
+        # （2026-12-12 dragon 拉更新后页面没变，疑似手机浏览器缓存）
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1279,6 +1478,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(length))
+        if ctype.startswith("text/html"):
+            # 页面本身不许缓存：拉完更新刷新就得是新版，
+            # 不然手机浏览器会一直拿着旧页面（2026-12-12 踩过）
+            self.send_header("Cache-Control", "no-store")
         if code == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if download_name:
@@ -1385,6 +1588,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "seedream_configured": bool(load_seedream()),
                                    "seedance_configured":
                                        bool(load_seedance()[0]),
+                                   "heygen_configured":
+                                       bool(load_heygen()),
                                    "videogen_motions":
                                        {k: v[0] for k, v
                                         in VIDEOGEN_MOTIONS.items()},
@@ -1465,6 +1670,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(p, "image/jpeg")
         if path == "/api/videogen/list":
             return self.send_json({"items": load_videogen_store()})
+        if path == "/api/oral/list":
+            return self.send_json({"items": load_oral_store()})
+        if path == "/api/oral/avatars":
+            return self.send_json({"items": [
+                {"id": a.get("id"), "name": a.get("name"),
+                 "created": a.get("created")}
+                for a in load_oral_avatars()]})
+        m = re.match(r"^/api/oral/status/([0-9a-f]+)$", path)
+        if m:
+            job = get_oral_job(m.group(1))
+            if not job:
+                return self.send_json({"error": "任务不存在"}, 404)
+            return self.send_json(job)
+        m = re.match(r"^/api/oral/file/([0-9a-f]+)/video\.mp4$", path)
+        if m:
+            p = os.path.join(ORAL_DIR, m.group(1), "video.mp4")
+            if os.path.exists(p):
+                return self.send_file(p, "video/mp4")
+        m = re.match(r"^/api/oral/avatar-photo/([0-9a-f]+)\.jpg$", path)
+        if m:
+            p = os.path.join(ORAL_DIR, f"avatar_{m.group(1)}.jpg")
+            if os.path.exists(p):
+                return self.send_file(p, "image/jpeg")
         m = re.match(r"^/api/videogen/status/([0-9a-f]+)$", path)
         if m:
             job = get_vg_job(m.group(1))
@@ -2303,6 +2531,105 @@ class Handler(BaseHTTPRequestHandler):
             save_videogen_store(items)
             shutil.rmtree(os.path.join(VIDEOGEN_DIR, rid),
                           ignore_errors=True)
+            return self.send_json({"ok": True})
+        if path == "/api/oral/generate":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            if not load_heygen():
+                return self.send_json(
+                    {"error": "还没配 HeyGen：去 heygen.com 注册、给 API "
+                              "钱包充值（最低 $5），在 "
+                              "platform.heygen.com/api-keys 建 API Key，"
+                              "填进 config.json（heygen_api_key），"
+                              "重启服务就能用"}, 400)
+            script = (fields.get("script") or "").strip()
+            if not script:
+                return self.send_json({"error": "请填写口播文案"}, 400)
+            if len(script) > 300:
+                return self.send_json(
+                    {"error": "文案太长了，控制在 300 字以内"
+                              "（约 60 秒）"}, 400)
+            voice = (fields.get("voice") or "").strip()
+            if voice not in all_voice_ids():
+                voice = "huayan"
+            burn_subs = (fields.get("burn_subs") or "1").strip() != "0"
+            avatar_name = (fields.get("avatar_name") or "").strip()[:20]
+            avatar_rec = None
+            avatar_local_id = (fields.get("avatar_id") or "").strip()
+            if avatar_local_id:
+                avatar_rec = next(
+                    (a for a in load_oral_avatars()
+                     if str(a.get("id")) == avatar_local_id), None)
+                if not avatar_rec:
+                    return self.send_json(
+                        {"error": "选的数字人不存在了，重新传照片吧"}, 400)
+            jid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(ORAL_DIR, jid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            photo_path = None
+            if not avatar_rec:
+                imgs = [x for x in files if x[0] == "photo"]
+                if not imgs:
+                    return self.send_json(
+                        {"error": "请先上传一张正脸照片，或者选一个"
+                                  "已建好的数字人"}, 400)
+                _, img_name, img_data = imgs[0]
+                ext = os.path.splitext(img_name)[1].lower()
+                if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    return self.send_json(
+                        {"error": "照片只支持 jpg/png/webp"}, 400)
+                photo_path = os.path.join(workdir, "photo" + ext)
+                with open(photo_path, "wb") as fh:
+                    fh.write(img_data)
+                photo_path = _downscale_image(photo_path)
+            set_oral_job(jid, status="queued", progress=0,
+                         message="排队中…", created=time.time())
+            threading.Thread(
+                target=run_oral_job,
+                args=(jid, photo_path, avatar_rec, avatar_name,
+                      script, voice, burn_subs),
+                daemon=True).start()
+            return self.send_json({"id": jid})
+        if path == "/api/oral/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            rid = str(data.get("id") or "")
+            items = [x for x in load_oral_store()
+                     if str(x.get("id")) != rid]
+            save_oral_store(items)
+            shutil.rmtree(os.path.join(ORAL_DIR, rid),
+                          ignore_errors=True)
+            return self.send_json({"ok": True})
+        if path == "/api/oral/avatars/delete":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "请求为空"}, 400)
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                return self.send_json({"error": "数据格式不对"}, 400)
+            aid = str(data.get("id") or "")
+            items = load_oral_avatars()
+            target = next((a for a in items
+                           if str(a.get("id")) == aid), None)
+            save_oral_avatars([a for a in items
+                               if str(a.get("id")) != aid])
+            if target and target.get("photo"):
+                try:
+                    os.remove(os.path.join(ORAL_DIR, target["photo"]))
+                except OSError:
+                    pass
             return self.send_json({"ok": True})
         if path != "/api/generate":
             return self.send_json({"error": "not found"}, 404)

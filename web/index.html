@@ -406,11 +406,11 @@
       </span>
       <span class="nm">档案库</span><div class="ds">店铺信息</div>
     </button>
-    <button type="button" class="entry" data-view="templates">
+    <button type="button" class="entry" data-view="oral">
       <span class="cir" style="background:linear-gradient(135deg,#f59e0b,#f97316)">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21"/></svg>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg>
       </span>
-      <span class="nm">模板库</span><div class="ds">行业模板</div>
+      <span class="nm">AI口播</span><div class="ds">照片变数字人</div>
     </button>
     <button type="button" class="entry" data-view="voice">
       <span class="cir" style="background:linear-gradient(135deg,#06b6d4,#3b82f6)">
@@ -727,15 +727,54 @@
 
       <div class="cur-voice" id="curVoiceLine"></div>
   </section>
-  <section class="view" id="view-templates">
+  <section class="view" id="view-oral">
   <div class="view-head">
     <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
-    <span class="t">模板库</span><span class="s">点一个就套上，自动跳到素材库</span>
+    <span class="t">AI口播</span><span class="s">一张照片，数字人开口说话</span>
   </div>
-  <!-- ============ 行业模板 ============ -->
-  <div id="templatesCardLib">
-    <div class="sec-head"><span class="t">热门模板</span><span class="s">点一个就套上</span></div>
-    <div class="tpl-grid tplGrid"></div>
+  <div class="card">
+    <div class="step"><span class="n">1</span><span class="t">数字人照片</span>
+      <span class="hint">正脸清楚、光线均匀效果最好</span></div>
+    <div id="oralAvatars"></div>
+    <div class="mt">
+      <input type="file" id="oralPhoto" accept="image/*" class="filepick-input" data-fp>
+      <label class="filepick" for="oralPhoto">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+        <span class="fp-tx"><b>点击选择照片</b><i class="fp-name">未选择文件</i></span>
+      </label>
+    </div>
+    <div class="mt" id="oralPreview"></div>
+    <div class="mt"><div class="lbl">数字人名字（可选）</div>
+      <input type="text" id="oralName" placeholder="例如：老板本人" maxlength="20"></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:8px">首次建数字人约 ¥9.5，建好会存下来，以后生成直接复用、不重复收费；只能用本人或同意了的照片</div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">2</span><span class="t">口播文案</span>
+      <span class="hint">15 秒左右效果最好</span></div>
+    <div class="mt"><textarea id="oralScript" rows="4" maxlength="300" placeholder="写下数字人要说的话，例如：家人们，今天店里新到一批货，进店就送小礼品，赶紧来看看！" style="height:96px"></textarea></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:6px" id="oralEstimate"></div>
+    <div class="mt"><div class="lbl">配音音色</div>
+      <select id="oralVoice"></select>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">用声音库里的音色，克隆音色也能选，数字人会用这个声音说话</div></div>
+    <div class="mt"><label style="display:flex;gap:8px;align-items:center;font-size:14px">
+      <input type="checkbox" id="oralBurnSubs" checked style="width:18px;height:18px">给视频烧上字幕（样式随机）</label></div>
+    <div class="row" style="margin-top:12px;display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn-pri" id="oralGo">生成口播视频</button>
+      <span id="oralProg" style="font-size:13px;color:var(--sub)"></span>
+    </div>
+    <div class="err hidden" id="oralErr"></div>
+    <div class="hint hidden" id="oralNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px"></div>
+    <div style="font-size:12.5px;color:var(--faint);margin-top:6px">生成约 1–3 分钟；15 秒约 ¥4.2，30 秒约 ¥8.4（不含首次建数字人）</div>
+  </div>
+  <div class="card hidden" id="oralResult">
+    <div class="step"><span class="n">✓</span><span class="t">口播完成</span></div>
+    <video id="oralVideo" controls playsinline loop style="width:100%;border-radius:10px;margin-top:8px;background:#000"></video>
+    <div style="margin-top:8px;font-size:13px;color:var(--sub)" id="oralMeta"></div>
+    <div class="row" style="margin-top:8px"><a class="btn-pri" id="oralDownload" href="#" download="口播视频.mp4" style="text-decoration:none;display:inline-block;padding:9px 16px">下载视频</a></div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">≡</span><span class="t">我的口播</span></div>
+    <div id="oralHistory"></div>
   </div>
   </section>
   <section class="view" id="view-tongkuan">
@@ -1302,13 +1341,6 @@ function updateDefaultBar() {
     : "还没有默认档案，点这里去档案库新增并设为默认";
 }
 
-const ICONS = {
-  "餐饮": '<svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 12h16a8 8 0 0 1-16 0Z"/><path d="M2 12h20"/><path d="M9 8c0-1.5 1.5-1.5 1.5-3M13.5 8c0-1.5 1.5-1.5 1.5-3"/></svg>',
-  "理发": '<svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.8 20 19M8.2 16.2 20 5"/></svg>',
-  "服装": '<svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4 3.5 7.5 6 11l2-1v10h8V10l2 1 2.5-3.5L16 4a4 4 0 0 1-8 0Z"/></svg>',
-  "建材": '<svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="13" width="8" height="4.5" rx="1"/><rect x="13" y="13" width="8" height="4.5" rx="1"/><rect x="8" y="6.5" width="8" height="4.5" rx="1"/></svg>',
-  "汽修": '<svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v3m16-3v3M3 16l1.6-6.2A2 2 0 0 1 6.5 8.2h11a2 2 0 0 1 1.9 1.6L21 16"/><path d="M3 16h18"/><circle cx="7" cy="13.5" r=".6" fill="currentColor"/><circle cx="17" cy="13.5" r=".6" fill="currentColor"/></svg>'
-};
 const MUSIC_ICON = '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></svg>';
 const PLAY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5-13-7.5Z"/></svg>';
 const PAUSE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>';
@@ -1317,16 +1349,6 @@ const AV_COLORS = ["#6366f1", "#f59e0b", "#5b8def", "#7c6ff0", "#18a058"];
 const BGM_DESC = {"auto": "AI 按行业挑", "none": "自己后期配",
   "light": "清新日常", "calm": "舒缓抒情", "lively": "节奏感强",
   "warm": "温馨亲切", "grand": "大气沉稳", "romantic": "浪漫柔美"};
-
-/* 行业模板卡：纯 CSS 配色封面，不用外部图片 */
-const TEMPLATES = [
-  {ind: "餐饮", grad: "linear-gradient(135deg,#f97316,#ef4444)", tag: "美食探店", desc: "菜品现做、环境干净，适合饭点发", hint: "菜品都是现点现做，分量实在，店里干净"},
-  {ind: "理发", grad: "linear-gradient(135deg,#1e3a5f,#3b82f6)", tag: "手艺探店", desc: "师傅手艺稳、不推销，午休就能剪", hint: "新店开业，老师傅手艺好，不推销不办卡"},
-  {ind: "服装", grad: "linear-gradient(135deg,#9d174d,#ec4899)", tag: "上新穿搭", desc: "店主亲选款式，实拍上身不修图", hint: "上新了，店主亲自挑的款，上身效果实拍"},
-  {ind: "建材", grad: "linear-gradient(135deg,#3f3f46,#eab308)", tag: "装修选材", desc: "品类齐全、明码标价，老板懂行", hint: "装修材料一次看齐，价格标得明明白白"},
-  {ind: "汽修", grad: "linear-gradient(135deg,#14532d,#22c55e)", tag: "修车保养", desc: "先报价再动手，旧件给你看", hint: "车该保养了，师傅经验老道，先报价再动手"},
-  {ind: "娱乐", grad: "linear-gradient(135deg,#7c3aed,#ec4899)", tag: "娱乐探店", desc: "氛围拉满，朋友聚会团建都合适", hint: "氛围特别好，项目多，朋友聚会来这儿玩"},
-];
 
 /* ---------- 档案库：新增/编辑表单只有 4 个输入；卡片只显示行业/店名/位置 ---------- */
 let curView = "home";
@@ -1349,6 +1371,7 @@ function showView(name) {
   if (name === "collection") loadColHistory();
   if (name === "poster") { loadPoHistory(); updatePosterKeyHint(); }
   if (name === "videogen") { loadVgHistory(); updateVgKeyHint(); }
+  if (name === "oral") { loadOralAvatars(); loadOralHistory(); updateOralKeyHint(); fillOralVoices(); }
   if (name === "copy-store" || name === "copy-dialog" || name === "copy-hook") updateCopyKeyHint();
 }
 document.querySelectorAll("[data-view]").forEach(el => {
@@ -1370,35 +1393,6 @@ document.querySelectorAll('input[type="file"][data-fp]').forEach(inp => {
     }
   });
 });
-
-function renderTemplates() {
-  const html = TEMPLATES.map((t, i) => `
-    <button type="button" class="tpl${i === TEMPLATES.length - 1 ? " wide" : ""}${t.ind === industry ? " on" : ""}" data-ind="${esc(t.ind)}">
-      <span class="cover" style="background:${t.grad}">
-        <span class="tag">${esc(t.tag)}</span><span class="use">${t.ind === industry ? "已选用" : "点我套用"}</span>
-        <span class="ic">${ICONS[t.ind] || ""}</span>
-        <span class="ct">${esc(t.ind)}探店</span>
-      </span>
-      <span class="body"><span class="t1">${esc(t.ind)} · ${esc(t.tag)}</span>
-      <div class="t2">${esc(t.desc)}</div></span>
-    </button>`).join("");
-  document.querySelectorAll(".tplGrid").forEach(g => { g.innerHTML = html; });
-  document.querySelectorAll(".tplGrid .tpl").forEach(c => {
-    c.onclick = () => {
-      /* 模板卡只填需求提示、跳到素材库；生成用的行业以默认档案为准 */
-      industry = c.dataset.ind;
-      document.querySelectorAll(".tplGrid .tpl").forEach(x => {
-        const on = x.dataset.ind === industry;
-        x.classList.toggle("on", on);
-        const u = x.querySelector(".use");
-        if (u) u.textContent = on ? "已选用" : "点我套用";
-      });
-      const t = TEMPLATES.find(x => x.ind === industry);
-      if (t && !$("need").value.trim()) $("need").value = t.hint;
-      showView("media");
-    };
-  });
-}
 
 /* ---------- 档案库：新增/编辑表单只有 4 个输入；卡片只显示行业/店名/位置 ---------- */
 function resetArchForm() {
@@ -1503,7 +1497,6 @@ $("addArch").onclick = () => {
 };
 
 async function init() {
-  renderTemplates();
   checkServer();  /* 先确认连的是本应用的服务，连错了直接在顶部提示 */
   try {
     const o = await fetchJson("/api/options");
@@ -2897,6 +2890,190 @@ $("vgGo").onclick = async () => {
       }
     } catch (e) { clearInterval(timer); $("vgGo").disabled = false; $("vgProg").textContent = ""; showVgErr("连不上本机服务"); }
   }, 10000);
+};
+
+/* ---------- AI口播：HeyGen 照片数字人 ---------- */
+let oralFile = null;
+let oralAvatarId = "";  /* 选中的已建数字人（本地 id），空 = 用新照片建 */
+
+function showOralErr(msg) {
+  const el = $("oralErr");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+async function updateOralKeyHint() {
+  try {
+    const j = await fetchJson("/api/options");
+    const el = $("oralNoKey");
+    if (j.heygen_configured) { el.classList.add("hidden"); return; }
+    el.textContent = "还没配 HeyGen：去 heygen.com 注册、给 API 钱包充值（最低 $5），在 platform.heygen.com/api-keys 建 API Key，填进电脑上 promo-video 文件夹里的 config.json（heygen_api_key），重启服务就能用。key 不要发给任何人。";
+    el.classList.remove("hidden");
+  } catch (e) { /* key 状态拿不到不影响页面 */ }
+}
+
+function fillOralVoices() {
+  const sel = $("oralVoice");
+  const cur = sel.value || voice;
+  sel.innerHTML = Object.entries(voiceNames).map(([k, v]) =>
+    `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+  if (voiceNames[cur]) sel.value = cur;
+}
+
+function oralEstimate() {
+  const n = $("oralScript").value.trim().length;
+  const el = $("oralEstimate");
+  if (!n) { el.textContent = ""; return; }
+  const sec = Math.max(1, Math.round(n / 4.5));
+  const yuan = (sec * 0.28).toFixed(1);
+  el.textContent = `${n} 字，约 ${sec} 秒，生成约 ¥${yuan}` +
+    (oralAvatarId ? "（数字人已建好，不重复收费）"
+                  : "（新照片首次建数字人另加约 ¥9.5）");
+}
+$("oralScript").addEventListener("input", oralEstimate);
+
+async function loadOralAvatars() {
+  try {
+    const j = await fetchJson("/api/oral/avatars");
+    const items = j.items || [];
+    $("oralAvatars").innerHTML = items.length ? `
+      <div style="font-size:13px;color:var(--sub);margin-top:10px">已建好的数字人，点一个直接用：</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">` +
+      items.map(a => `
+        <div style="text-align:center;width:64px">
+          <img src="/api/oral/avatar-photo/${a.id}.jpg" data-oral-avatar="${a.id}"
+               style="width:64px;height:64px;object-fit:cover;border-radius:12px;cursor:pointer;border:3px solid ${a.id === oralAvatarId ? "var(--brand)" : "transparent"}" alt="">
+          <div style="font-size:12px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.name || "数字人")}</div>
+          <button type="button" class="btn-sec" data-oral-avatar-del="${a.id}" style="color:#dc2626;padding:2px 8px;font-size:12px">删除</button>
+        </div>`).join("") + `</div>` : "";
+    document.querySelectorAll("[data-oral-avatar]").forEach(img => {
+      img.onclick = () => {
+        oralAvatarId = img.dataset.oralAvatar;
+        oralFile = null;
+        $("oralPhoto").value = "";
+        $("oralPreview").innerHTML = "";
+        loadOralAvatars();
+        oralEstimate();
+      };
+    });
+    document.querySelectorAll("[data-oral-avatar-del]").forEach(b => {
+      b.onclick = async () => {
+        if (!confirm("删除这个数字人？下次要用得重新建（约 ¥9.5）")) return;
+        await fetch("/api/oral/avatars/delete", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({id: b.dataset.oralAvatarDel})});
+        if (oralAvatarId === b.dataset.oralAvatarDel) oralAvatarId = "";
+        loadOralAvatars();
+        oralEstimate();
+      };
+    });
+  } catch (e) { /* 数字人列表失败不影响主流程 */ }
+}
+
+$("oralPhoto").onchange = () => {
+  oralFile = $("oralPhoto").files[0] || null;
+  if (oralFile) { oralAvatarId = ""; loadOralAvatars(); }
+  $("oralPreview").innerHTML = oralFile
+    ? `<img src="${URL.createObjectURL(oralFile)}" style="width:100%;max-width:240px;border-radius:10px" alt="">`
+    : "";
+  oralEstimate();
+};
+
+function showOralResult(rec) {
+  $("oralResult").classList.remove("hidden");
+  $("oralVideo").src = "/api/oral/file/" + rec.id + "/video.mp4";
+  $("oralMeta").textContent =
+    `${rec.avatar_name || "数字人"} · ${rec.duration || 0} 秒` +
+    (rec.note ? ` · ${rec.note}` : "");
+  $("oralDownload").href = "/api/oral/file/" + rec.id + "/video.mp4";
+  $("oralResult").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+async function loadOralHistory() {
+  try {
+    const j = await fetchJson("/api/oral/list");
+    const items = j.items || [];
+    $("oralHistory").innerHTML = items.length ? items.map(r => `
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+        <video src="/api/oral/file/${r.id}/video.mp4" preload="metadata" style="width:40px;height:70px;object-fit:cover;border-radius:6px;background:#000" muted></video>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.script || "口播视频")}</div>
+          <div style="font-size:12px;color:var(--faint)">${esc(r.avatar_name || "数字人")} · ${r.duration || 0} 秒 · ${new Date((r.created || 0) * 1000).toLocaleDateString()}</div>
+        </div>
+        <button type="button" class="btn-sec" data-oral-open="${r.id}">打开</button>
+        <button type="button" class="btn-sec" data-oral-del="${r.id}" style="color:#dc2626">删除</button>
+      </div>`).join("") : `<div style="font-size:13px;color:var(--faint);margin-top:8px">还没有口播记录</div>`;
+    document.querySelectorAll("[data-oral-open]").forEach(b => {
+      b.onclick = () => {
+        const r = items.find(x => x.id === b.dataset.oralOpen);
+        if (r) showOralResult(r);
+      };
+    });
+    document.querySelectorAll("[data-oral-del]").forEach(b => {
+      b.onclick = async () => {
+        if (!confirm("删除这条口播记录？")) return;
+        await fetch("/api/oral/delete", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({id: b.dataset.oralDel})});
+        loadOralHistory();
+      };
+    });
+  } catch (e) { /* 口播列表失败不影响主流程 */ }
+}
+
+$("oralGo").onclick = async () => {
+  $("oralErr").classList.add("hidden");
+  const script = $("oralScript").value.trim();
+  if (!oralAvatarId && !oralFile)
+    return showOralErr("请先上传一张正脸照片，或者选一个已建好的数字人");
+  if (!script) return showOralErr("请填写口播文案");
+  $("oralGo").disabled = true;
+  $("oralProg").textContent = "正在提交…";
+  let tid;
+  try {
+    const fd = new FormData();
+    if (oralAvatarId) fd.append("avatar_id", oralAvatarId);
+    else fd.append("photo", oralFile);
+    fd.append("avatar_name", $("oralName").value.trim());
+    fd.append("script", script);
+    fd.append("voice", $("oralVoice").value || voice);
+    fd.append("burn_subs", $("oralBurnSubs").checked ? "1" : "0");
+    const r = await fetch("/api/oral/generate", {method: "POST", body: fd});
+    const j = await readJson(r);
+    if (!r.ok) throw new Error(j.error || "提交失败");
+    tid = j.id;
+  } catch (e) {
+    $("oralGo").disabled = false;
+    $("oralProg").textContent = "";
+    return showOralErr(e.message);
+  }
+  const timer = setInterval(async () => {
+    try {
+      const j = await fetchJson("/api/oral/status/" + tid);
+      $("oralProg").textContent = j.message || "生成中…";
+      if (j.status === "done") {
+        clearInterval(timer);
+        $("oralGo").disabled = false;
+        $("oralProg").textContent = "";
+        const list = await fetchJson("/api/oral/list");
+        const rec = (list.items || []).find(x => x.id === j.record_id);
+        if (rec) showOralResult(rec);
+        loadOralHistory();
+        loadOralAvatars();
+      } else if (j.status === "error") {
+        clearInterval(timer);
+        $("oralGo").disabled = false;
+        $("oralProg").textContent = "";
+        showOralErr(j.message || "生成失败");
+        loadOralAvatars();
+      }
+    } catch (e) {
+      clearInterval(timer);
+      $("oralGo").disabled = false;
+      $("oralProg").textContent = "";
+      showOralErr("连不上本机服务");
+    }
+  }, 8000);
 };
 
 $("go").onclick = async () => {
