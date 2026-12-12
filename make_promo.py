@@ -1434,7 +1434,7 @@ def _download_douyin_once(link, workdir, extra_opts):
     outtmpl = os.path.join(workdir, "source.%(ext)s")
     opts = {"format": "best[ext=mp4]/best", "outtmpl": outtmpl,
             "quiet": True, "noplaylist": True, "socket_timeout": 30,
-            "retries": 2, "no_warnings": True}
+            "retries": 2, "no_warnings": True, "nocolor": True}
     opts.update(extra_opts)
     with yt_dlp.YoutubeDL(opts) as ydl:
         return ydl.extract_info(link, download=True)
@@ -1473,7 +1473,18 @@ def download_douyin(link, workdir):
                       errors="ignore") as fh:
                 content = fh.read()
             if "douyin" in content:
-                cookie_state = "cookies.txt 在，里面有抖音记录"
+                # 只查关键 cookie 的名字在不在，不读值
+                key_names = ["ttwid", "msToken", "s_v_web_id",
+                             "odin_tt", "sessionid"]
+                missing = [k for k in key_names if k not in content]
+                if missing:
+                    cookie_state = (
+                        "cookies.txt 在，但缺关键记录："
+                        + "、".join(missing)
+                        + "（导出前先在 douyin.com 刷一会儿视频，"
+                        "让网站把记录写全再导出）")
+                else:
+                    cookie_state = "cookies.txt 在，关键记录齐全"
             else:
                 cookie_state = ("cookies.txt 在，但里面没有抖音记录"
                                 "（导出时要在 douyin.com 页面上点导出）")
