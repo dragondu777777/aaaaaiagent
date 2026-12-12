@@ -95,6 +95,24 @@ def resolve_sub_font(key):
     return SUB_FONTS["sans"][0]
 
 
+SUB_FONT_LABELS = {
+    "sans": "黑体", "serif": "宋体", "kuaile": "快乐体",
+    "deyi": "得意黑", "huangyou": "黄油体", "wenkai": "文楷",
+}
+
+
+def resolve_sub_font_key(choice):
+    """auto：每次生成随机选一种已装好的字幕字体；指定字体直接用；
+    非法值也随机。随机只在文件存在的字体里挑，没装的不参与，
+    免得抽中没装的字体又回退黑体、看起来总是一样。"""
+    import random
+    if choice in SUB_FONTS:
+        return choice
+    avail = [k for k, (fam, path) in SUB_FONTS.items()
+             if k == "sans" or os.path.exists(path)]
+    return random.choice(avail)
+
+
 if not os.path.exists(FONT_FILE):
     FONT_FILE = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
     FONTS_DIR = os.path.dirname(FONT_FILE)
@@ -251,6 +269,21 @@ INDUSTRIES = {
         "titles": ["{shop}，先报价再动手", "这家{shop}，修车不花冤枉钱",
                    "{shop}探店实拍，师傅手艺稳"],
     },
+    "娱乐": {
+        "tagline": "探店娱乐",
+        "colors": {"title": "0x6D28D9", "price": "0xEC4899", "sub": "&HFFFFFF"},
+        "points": "店里氛围特别好，灯光音响都到位，项目也多，朋友聚会、"
+                  "公司团建来这儿都合适，玩一晚上都不重样。",
+        "cta": "周末不知道去哪玩的，约上朋友来这儿，快乐直接拉满。"
+               "赶紧码住，别等周末没位置了！",
+        "short_cta": "约上朋友来这儿，快乐直接拉满！",
+        "extra": ["包间宽敞干净，隔音也好，怎么嗨都不怕吵到别人。",
+                  "店员服务热情，团建还能帮忙布置，省心又热闹。",
+                  "吃的喝的都能点，边玩边吃，不用转场赶下一摊。"],
+        "scene": "周末和节假日人多，提前订位，到了就能直接玩。",
+        "titles": ["{shop}，快乐直接拉满", "这家{shop}，聚会团建都合适",
+                   "{shop}探店实拍，氛围绝了"],
+    },
 }
 DEFAULT_INDUSTRY = "餐饮"
 
@@ -346,7 +379,7 @@ def pick_bgm_auto(industry, need, script, dur, workdir):
     if chosen is None:
         # 规则兜底：行业→情绪，情绪内随机一首
         mood_map = {"餐饮": "warm", "理发": "lively", "服装": "romantic",
-                    "建材": "grand", "汽修": "grand"}
+                    "建材": "grand", "汽修": "grand", "娱乐": "lively"}
         mood = mood_map.get((industry or "").split("/")[0], "light")
         pool = [t for t in tracks if t.get("mood") == mood] or tracks
         chosen = random.choice(pool)
@@ -3123,7 +3156,7 @@ def pick_bgm(style, dur, workdir, industry=None):
     pick_bgm_auto，素材库主流程就是这么走的）。"""
     if style == "auto":
         mood_map = {"餐饮": "warm", "理发": "lively", "服装": "romantic",
-                    "建材": "grand", "汽修": "grand"}
+                    "建材": "grand", "汽修": "grand", "娱乐": "lively"}
         style = mood_map.get((industry or "").split("/")[0], "light")
     bgm_dir = os.path.join(BASE, "bgm")
     cands = []
@@ -3827,13 +3860,13 @@ def main():
     ap.add_argument("--sub-style", default="auto",
                     choices=["auto", "classic", "big", "quote", "boxed"],
                     help="字幕样式：auto 每次随机选一种（经典/大字/金句/黑底）")
-    ap.add_argument("--sub-font", default="sans",
-                    choices=["sans", "serif", "kuaile", "deyi", "huangyou",
-                             "wenkai"],
-                    help="字幕字体：sans 黑体（默认）、serif 宋体、kuaile 快乐体、"
-                         "deyi 得意黑、huangyou 黄油体、wenkai 文楷"
-                         "（serif/kuaile/deyi/huangyou/wenkai 需装字体依赖包，"
-                         "否则回退黑体）")
+    ap.add_argument("--sub-font", default="auto",
+                    choices=["auto", "sans", "serif", "kuaile", "deyi",
+                             "huangyou", "wenkai"],
+                    help="字幕字体：auto 每次随机选一种已装好的"
+                         "（黑体/宋体/快乐体/得意黑/黄油体/文楷），"
+                         "serif/kuaile/deyi/huangyou/wenkai 需装字体依赖包，"
+                         "没装的不参与随机")
     ap.add_argument("--preview-voice", default="",
                     help="只生成一段音色试听 mp3，不生成视频")
     ap.add_argument("--preview-out", default="preview.mp3")
@@ -3921,21 +3954,27 @@ def main():
                   f, ensure_ascii=False)
     print("发布标题：", " | ".join(titles), flush=True)
 
-    # 字幕样式先定：TTS 写字幕时就要按样式限长（单行），不要事后硬截。
+    # 字幕样式和字体先定（默认都随机）：TTS 写字幕时就要按样式限长
+    # （单行），不要事后硬截；字体也要先定死，TTS 和合成用同一种，
+    # 不能两边各抽一次。
     used_style = resolve_sub_style(a.sub_style)
+    used_font = resolve_sub_font_key(a.sub_font)
     st = SUB_STYLES[used_style]
     with open(os.path.join(a.workdir, "sub_style.json"), "w",
               encoding="utf-8") as f:
         json.dump({"requested": a.sub_style, "used": used_style,
-                   "label": SUB_STYLES[used_style]["label"]},
+                   "label": SUB_STYLES[used_style]["label"],
+                   "font": used_font,
+                   "font_label": SUB_FONT_LABELS[used_font]},
                   f, ensure_ascii=False)
-    print(f"字幕样式：{SUB_STYLES[used_style]['label']}（{used_style}）",
+    print(f"字幕样式：{SUB_STYLES[used_style]['label']}（{used_style}）"
+          f" · 字体：{SUB_FONT_LABELS[used_font]}（{used_font}）",
           flush=True)
 
     def _do_tts(text, speed):
         return tts(text, a.voice, speed, a.workdir,
                    word_subs=a.word_subs, max_chars=st["max_chars"],
-                   sub_font=a.sub_font, shop=a.shop, address=a.address)
+                   sub_font=used_font, shop=a.shop, address=a.address)
 
     try:
         wav, sub, dur, tts_info = _do_tts(script, a.speed)
@@ -4050,7 +4089,7 @@ def main():
              a.shop, a.price, a.industry,
              sentences=sentences, sub_style=used_style,
              bgm_volume=min(max(a.bgm_volume, 0.0), 1.0),
-             hook_title=hook_title, sub_font=a.sub_font,
+             hook_title=hook_title, sub_font=used_font,
              address=a.address)
     # 成片兜底检查：必须有音频轨，否则明确报错。
     r = subprocess.run(

@@ -416,7 +416,7 @@
       <span class="cir" style="background:linear-gradient(135deg,#06b6d4,#3b82f6)">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 4V6L7 10H4Z"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/></svg>
       </span>
-      <span class="nm">声音库</span><div class="ds" id="homeVoiceCount">9 种配音</div>
+      <span class="nm">声音库</span><div class="ds">克隆音色</div>
     </button>
     <button type="button" class="entry" data-view="media">
       <span class="cir" style="background:linear-gradient(135deg,#10b981,#34d399)">
@@ -556,7 +556,7 @@
       <div class="mt"><div class="lbl">文案风格</div>
       <select id="copyStyle">
         <option value="visit">探店口播（第三方来探店）</option>
-        <option value="owner">店主自述（老板自己介绍，像“好家不是样板间”）</option>
+        <option value="owner">店主自述（老板自己介绍）</option>
         <option value="promo">优惠促销（突出价格和限时优惠）</option>
         <option value="product">产品介绍（讲材质、特点、怎么选）</option>
       </select>
@@ -565,7 +565,7 @@
       <textarea id="topTitle" rows="2" maxlength="40" placeholder="例如：好家不是样板间&#10;住着舒服才值钱&#10;（两行：第一行抓眼球，第二行点好处；不填就用 AI 按店铺自动生成）"></textarea></div>
     </div>
     <div class="card" id="settingsCard">
-      <div class="step"><span class="n">3</span><span class="t">音乐和字幕</span></div>
+      <div class="step"><span class="n">3</span><span class="t">音乐和时长</span></div>
       <div class="mt"><div class="lbl">背景音乐</div>
       <div class="bgms" id="bgms"></div>
       <div class="mt" id="bgmVolRow"><div class="lbl">音乐音量 <span id="bgmVolVal" style="color:var(--brand)">50%</span></div>
@@ -579,25 +579,8 @@
         <button type="button" data-v="60">60秒</button>
       </div>
       <div style="font-size:12px;color:var(--faint);margin-top:6px">成片时长按档位保证（±2 秒）；语速只影响说话快慢，不影响时长。文案用大模型写时按这个时长控制字数。</div></div>
-      <div class="mt"><div class="lbl">字幕样式</div>
-      <select id="subStyle">
-        <option value="auto">随机（每次换一种）</option>
-        <option value="classic">经典 · 底部白字</option>
-        <option value="big">大字 · 超大白字</option>
-        <option value="quote">金句 · 大字提炼一句</option>
-        <option value="boxed">黑底 · 白字黑底条</option>
-      </select>
-      <div style="font-size:12px;color:var(--faint);margin-top:6px">选随机时，每条成片轮换一种样式，结果页会写明这次用的是哪种。</div></div>
-      <div class="mt"><div class="lbl">字幕字体</div>
-      <select id="subFont">
-        <option value="sans">黑体（默认）</option>
-        <option value="serif">宋体（需装衬线字体包）</option>
-        <option value="kuaile">快乐体 · 圆润活泼（需装快乐体字体包）</option>
-        <option value="deyi">得意黑 · 窄斜潮流（需装字幕字体包）</option>
-        <option value="huangyou">黄油体 · 圆润黄油感（需装字幕字体包）</option>
-        <option value="wenkai">文楷 · 书法文艺（需装字幕字体包）</option>
-      </select>
-      <div style="font-size:12px;color:var(--faint);margin-top:6px">这个下拉只改下面的字幕字体。顶部钩子标题的字体每次随机换（黑体/宋体）。</div></div>    </div>
+      <div style="font-size:12px;color:var(--faint);margin-top:10px">字幕样式和字体不用选，每次生成随机换一种，结果页会写明这次用的哪种。</div>
+    </div>
 
     <button class="go" id="go">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.9L12 16.5l-1.9-5.6L4.5 9l5.6-1.4L12 2Zm7 11 .9 2.6L22.5 17l-2.6.9L19 20.5l-.9-2.6L15.5 17l2.6-1.4L19 13ZM5 15l.7 2L7.7 17.7 5.7 18.4 5 20.4l-.7-2-2-.7 2-.7L5 15Z"/></svg>
@@ -1246,8 +1229,6 @@ let voice = "huayan";
 let defaultVoice = null;  /* 声音库里设的默认音色（可能是克隆音色） */
 let speed = "1.0";
 let duration = 30;
-let subStyle = "auto";
-let subFont = "sans";
 let bgm = "auto";
 let bgmVol = 50;
 let copyStyle = "visit";
@@ -1352,6 +1333,7 @@ const TEMPLATES = [
   {ind: "服装", grad: "linear-gradient(135deg,#9d174d,#ec4899)", tag: "上新穿搭", desc: "店主亲选款式，实拍上身不修图", hint: "上新了，店主亲自挑的款，上身效果实拍"},
   {ind: "建材", grad: "linear-gradient(135deg,#3f3f46,#eab308)", tag: "装修选材", desc: "品类齐全、明码标价，老板懂行", hint: "装修材料一次看齐，价格标得明明白白"},
   {ind: "汽修", grad: "linear-gradient(135deg,#14532d,#22c55e)", tag: "修车保养", desc: "先报价再动手，旧件给你看", hint: "车该保养了，师傅经验老道，先报价再动手"},
+  {ind: "娱乐", grad: "linear-gradient(135deg,#7c3aed,#ec4899)", tag: "娱乐探店", desc: "氛围拉满，朋友聚会团建都合适", hint: "氛围特别好，项目多，朋友聚会来这儿玩"},
 ];
 
 /* ---------- 档案库：新增/编辑表单只有 4 个输入；卡片只显示行业/店名/位置 ---------- */
@@ -1556,7 +1538,6 @@ async function init() {
     if (defaultVoice && allVoices.some(([k]) => k === defaultVoice)) voice = defaultVoice;
     else if (allVoices.length && !allVoices.some(([k]) => k === voice)) voice = allVoices[0][0];
     const vc = $("voiceCount"); if (vc) vc.textContent = allVoices.length + " 种配音，点播放可试听";
-    const hvc = $("homeVoiceCount"); if (hvc) hvc.textContent = allVoices.length + " 种配音";
     const renderVoices = (el, entries, offset) => {
       $(el).innerHTML = entries.map(([k, v], idx) => {
         const parts = String(v).split("·");
@@ -1678,9 +1659,6 @@ async function init() {
         x.classList.toggle("on", x.dataset.v === String(duration)));
     };
   });
-
-  $("subStyle").onchange = e => { subStyle = e.target.value || "auto"; };
-  $("subFont").onchange = e => { subFont = e.target.value || "sans"; };
 
   await fetchProfiles();
   renderDots();
@@ -2978,8 +2956,9 @@ $("go").onclick = async () => {
   fd.append("bgm", bgm);
   fd.append("bgm_volume", String(bgmVol));
   fd.append("copy_style", copyStyle);
-  fd.append("sub_style", subStyle);
-  fd.append("sub_font", subFont);
+  /* 字幕样式和字体不选了，固定传 auto，每次生成随机换一种 */
+  fd.append("sub_style", "auto");
+  fd.append("sub_font", "auto");
   fd.append("duration", String(duration));
   fd.append("top_title", $("topTitle").value.trim());
   if (customScript) fd.append("custom_script", customScript);
@@ -3026,7 +3005,7 @@ $("go").onclick = async () => {
             ? `成片 ${j.actual_duration} 秒（目标 ${j.duration || 30} 秒）`
             : `目标时长 ${j.duration || 30} 秒`)
             + (j.sub_style && j.sub_style.label
-              ? ` · 字幕：${j.sub_style.label}` : "")
+              ? ` · 字幕：${j.sub_style.label}${j.sub_style.font_label ? " · " + j.sub_style.font_label : ""}` : "")
             + (j.hook_style && j.hook_style.label
               ? ` · 顶部：${j.hook_style.label}` : "")
             + (j.match_info && j.match_info.mode === "vision"

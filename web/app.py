@@ -37,7 +37,7 @@ MAX_MEDIA = 8
 MIN_MEDIA = 3
 MAX_BODY = 200 * 1024 * 1024
 
-INDUSTRIES = ["餐饮", "理发", "服装", "建材", "汽修"]
+INDUSTRIES = ["餐饮", "理发", "服装", "建材", "汽修", "娱乐"]
 VOICES = {"huayan": "女声·华燕", "xiao_ya": "女声·小雅", "chaowen": "男声·超文"}
 EDGE_VOICES = {}
 COSY_VOICES = {}
@@ -1092,7 +1092,7 @@ def run_job(jid, params, img_dir, out_path, workdir):
            "--duration", str(params.get("duration", 30)),
            "--word-subs", params.get("word_subs", "auto"),
            "--sub-style", params.get("sub_style", "auto"),
-           "--sub-font", params.get("sub_font", "sans"),
+           "--sub-font", params.get("sub_font", "auto"),
            "--top-title", params.get("top_title", ""),
            "--images", img_dir, "--out", out_path, "--workdir", workdir]
     if params.get("script_file"):
@@ -2334,16 +2334,16 @@ class Handler(BaseHTTPRequestHandler):
             "copy_style": f("copy_style", "visit"),
             "word_subs": "on" if f("word_subs", "on") == "on" else "off",
             "sub_style": f("sub_style", "auto"),
-            "sub_font": f("sub_font", "sans"),
+            "sub_font": f("sub_font", "auto"),
             "custom_script": f("custom_script"),
             "top_title": f("top_title"),
         }
         if params["sub_style"] not in ("auto", "classic", "big",
                                        "quote", "boxed"):
             params["sub_style"] = "auto"
-        if params["sub_font"] not in ("sans", "serif", "kuaile", "deyi",
-                                      "huangyou", "wenkai"):
-            params["sub_font"] = "sans"
+        if params["sub_font"] not in ("auto", "sans", "serif", "kuaile",
+                                      "deyi", "huangyou", "wenkai"):
+            params["sub_font"] = "auto"
         if sub and sub not in params["need"]:
             params["need"] = f"主营{sub}。" + params["need"]
         try:
