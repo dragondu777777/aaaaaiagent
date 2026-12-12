@@ -844,20 +844,35 @@ def heygen_avatar_status(look_id):
             err_text or "")
 
 
-def heygen_create_video(avatar_id, audio_asset_id):
+def heygen_create_video(avatar_id, audio_asset_id,
+                        expressiveness="medium"):
     """提交口播视频：数字人 + 自备音频 → video_id。
-    9:16 竖版、720p（1080p 同价，需要再改），动作幅度拉满，
-    指挥它自然地带手势说话。"""
+    9:16 竖版、720p（1080p 同价，需要再改）。
+    expressiveness 控制动作幅度：high 活泼（头手都动得多，首测
+    dragon 反馈头晃、嘴张得大）、medium 自然、low 稳重；
+    motion_prompt 跟着档位走，低档明确要求头别晃、嘴别张太开。"""
     import requests
     key = _heygen_key()
+    if expressiveness not in ("high", "medium", "low"):
+        expressiveness = "medium"
+    prompts = {
+        "high": "Speak naturally and warmly like a shop owner talking "
+                "to customers, with lively hand gestures, natural "
+                "head movement and friendly facial expressions.",
+        "medium": "Speak naturally and warmly like a shop owner "
+                  "talking to customers. Keep head movement small "
+                  "and steady, use gentle hand gestures, and keep "
+                  "mouth movements natural and not exaggerated.",
+        "low": "Speak calmly and steadily like a shop owner talking "
+               "to customers. Keep the head almost still with only "
+               "slight nods, minimal hand gestures, and small, "
+               "natural mouth movements.",
+    }
     body = {"type": "avatar", "avatar_id": avatar_id,
             "audio_asset_id": audio_asset_id,
             "aspect_ratio": "9:16", "resolution": "720p",
-            "expressiveness": "high",
-            "motion_prompt": "Speak naturally and warmly like a shop "
-                             "owner talking to customers, with lively "
-                             "hand gestures, natural head movement "
-                             "and friendly facial expressions."}
+            "expressiveness": expressiveness,
+            "motion_prompt": prompts[expressiveness]}
     try:
         r = requests.post(HEYGEN_BASE + "/v3/videos",
                           headers={"x-api-key": key,

@@ -701,7 +701,7 @@ def save_oral_avatars(items):
 
 
 def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
-                 voice, burn_subs):
+                 voice, burn_subs, expressiveness="medium"):
     """口播在后台线程跑：配音 → （建数字人）→ 提交 → 轮询 → 下载
     → 烧字幕。avatar_rec 有值就复用已建好的数字人，不重复收费；
     新照片先按内容哈希找已建的，找不到才新建并存下来。"""
@@ -767,7 +767,8 @@ def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
                 save_oral_avatars(saved[:20])
         set_oral_job(jid, progress=40,
                      message="数字人正在说话生成中…")
-        video_id = heygen_create_video(avatar_id, audio_asset)
+        video_id = heygen_create_video(avatar_id, audio_asset,
+                                       expressiveness)
         deadline = time.time() + ORAL_TIMEOUT_SECONDS
         while True:
             if time.time() > deadline:
@@ -2559,6 +2560,10 @@ class Handler(BaseHTTPRequestHandler):
             if voice not in all_voice_ids():
                 voice = "huayan"
             burn_subs = (fields.get("burn_subs") or "1").strip() != "0"
+            expressiveness = (fields.get("expressiveness")
+                              or "medium").strip()
+            if expressiveness not in ("high", "medium", "low"):
+                expressiveness = "medium"
             avatar_name = (fields.get("avatar_name") or "").strip()[:20]
             avatar_rec = None
             avatar_local_id = (fields.get("avatar_id") or "").strip()
@@ -2593,7 +2598,7 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(
                 target=run_oral_job,
                 args=(jid, photo_path, avatar_rec, avatar_name,
-                      script, voice, burn_subs),
+                      script, voice, burn_subs, expressiveness),
                 daemon=True).start()
             return self.send_json({"id": jid})
         if path == "/api/oral/delete":

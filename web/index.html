@@ -758,6 +758,13 @@
       <div style="font-size:12px;color:var(--faint);margin-top:6px">用声音库里的音色，克隆音色也能选，数字人会用这个声音说话</div></div>
     <div class="mt"><label style="display:flex;gap:8px;align-items:center;font-size:14px">
       <input type="checkbox" id="oralBurnSubs" checked style="width:18px;height:18px">给视频烧上字幕（样式随机）</label></div>
+    <div class="mt"><div class="lbl">动作幅度</div>
+      <div class="seg" id="oralExprSeg">
+        <button type="button" data-v="low">稳重</button>
+        <button type="button" data-v="medium" class="on">自然</button>
+        <button type="button" data-v="high">活泼</button>
+      </div>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">活泼头手都动得多，头容易晃、嘴张得大；稳重最安静</div></div>
     <div class="row" style="margin-top:12px;display:flex;gap:8px;align-items:center">
       <button type="button" class="btn-pri" id="oralGo">生成口播视频</button>
       <span id="oralProg" style="font-size:13px;color:var(--sub)"></span>
@@ -2895,6 +2902,15 @@ $("vgGo").onclick = async () => {
 /* ---------- AI口播：HeyGen 照片数字人 ---------- */
 let oralFile = null;
 let oralAvatarId = "";  /* 选中的已建数字人（本地 id），空 = 用新照片建 */
+let oralExpr = "medium";  /* 动作幅度：low 稳重 / medium 自然 / high 活泼 */
+
+document.querySelectorAll("#oralExprSeg button").forEach(b => {
+  b.onclick = () => {
+    oralExpr = b.dataset.v;
+    document.querySelectorAll("#oralExprSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+  };
+});
 
 function showOralErr(msg) {
   const el = $("oralErr");
@@ -3038,6 +3054,7 @@ $("oralGo").onclick = async () => {
     fd.append("script", script);
     fd.append("voice", $("oralVoice").value || voice);
     fd.append("burn_subs", $("oralBurnSubs").checked ? "1" : "0");
+    fd.append("expressiveness", oralExpr);
     const r = await fetch("/api/oral/generate", {method: "POST", body: fd});
     const j = await readJson(r);
     if (!r.ok) throw new Error(j.error || "提交失败");
