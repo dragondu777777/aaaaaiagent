@@ -356,11 +356,27 @@
   .my-line .v{margin-left:auto;font-weight:600;text-align:right}
 
   /* ---------- 学习空状态 ---------- */
-  .learn-empty{text-align:center;padding:34px 12px 26px;color:var(--sub)}
-  .learn-empty .lic{width:64px;height:64px;margin:0 auto 14px;border-radius:50%;
-        background:var(--brand-soft);display:flex;align-items:center;justify-content:center;color:var(--brand)}
-  .learn-empty .t1{font-size:16px;font-weight:700;color:var(--ink)}
-  .learn-empty .t2{font-size:13px;color:var(--faint);margin-top:5px;line-height:1.7}
+  /* 学习版块样式：选题卡片 + 教程折叠 */
+  .learn-chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
+  .learn-chips::-webkit-scrollbar{display:none}
+  .learn-chip{flex:0 0 auto;border:1.5px solid var(--line);background:#fff;color:var(--sub);
+        border-radius:999px;padding:7px 16px;font-size:13.5px;cursor:pointer;font-family:inherit}
+  .learn-chip.on{background:var(--grad);color:#fff;border-color:transparent;font-weight:700}
+  .topic{border:1.5px solid var(--line);border-radius:14px;padding:13px 14px;
+        margin-bottom:10px;background:var(--card)}
+  .topic .tt{font-size:15px;font-weight:700}
+  .topic .ts{font-size:13px;color:var(--sub);margin-top:3px;line-height:1.65}
+  .topic .ts b{color:var(--brand)}
+  .topic .row{display:flex;justify-content:flex-end;margin-top:9px}
+  .tut{border:1.5px solid var(--line);border-radius:14px;margin-bottom:10px;
+        background:var(--card);overflow:hidden}
+  .tut summary{padding:13px 14px;font-size:15px;font-weight:700;cursor:pointer;
+        list-style:none;display:flex;justify-content:space-between;align-items:center}
+  .tut summary::-webkit-details-marker{display:none}
+  .tut summary::after{content:"›";color:var(--faint);font-size:19px;transition:.15s}
+  .tut[open] summary::after{transform:rotate(90deg)}
+  .tut .tb{padding:0 14px 13px;font-size:13.5px;color:var(--sub);line-height:1.85}
+  .tut .tb b{color:var(--ink)}
 </style>
 </head>
 <body id="top">
@@ -1243,18 +1259,17 @@
   <section class="view" id="view-learn">
   <div class="view-head">
     <button type="button" class="back" data-view="home" aria-label="返回首页"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
-    <span class="t">学习</span><span class="s">看看爆款怎么拍</span>
+    <span class="t">学习</span><span class="s">选题灵感和拍摄教程</span>
   </div>
-  <div class="card">
-    <div class="learn-empty">
-      <span class="lic">
-        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5C4 4 7 4 9.5 5.5 12 7 12 7 12 7s0 0 2.5-1.5C17 4 20 4 22 5.5v13c-2-1.5-5-1.5-7.5 0C12 20 12 20 12 20s0 0-2.5-1.5C7 17 4 17 2 18.5v-13Z"/><path d="M12 7v13"/></svg>
-      </span>
-      <div class="t1">网上爆款视频以后放这里</div>
-      <div class="t2">正在收集同城同行的爆款视频<br>以后在这里看案例、学拍法</div>
-    </div>
-    <div id="learnList"></div>
+  <div class="seg" id="learnSeg" style="margin-bottom:12px">
+    <button type="button" data-v="topics" class="on">选题灵感</button>
+    <button type="button" data-v="tutorials">拍摄教程</button>
   </div>
+  <div id="learnTopics">
+    <div class="learn-chips" id="learnChips"></div>
+    <div id="learnTopicList"></div>
+  </div>
+  <div id="learnTutorials" class="hidden"></div>
   </section>
   <section class="view" id="view-works">
   <div class="view-head">
@@ -3515,6 +3530,181 @@ $("cloneFile").onchange = () => {
 $("again").onclick = () => location.reload();
 $("curVoiceNote").onclick = () => showView("voice");
 $("defaultArchBar").onclick = () => showView("archive");
+/* 学习版块逻辑：选题灵感 + 拍摄教程 */
+const LEARN_TOPICS = {
+  "通用": [
+    ["老板出镜自我介绍", "老板站在店门口或柜台前，笑一笑、挥挥手，再拍几段店里环境",
+     "老板亲自介绍店铺，开了多少年，做事讲究什么"],
+    ["老顾客回头客", "店里忙碌的画面、顾客挑选的样子、打包结账",
+     "很多老顾客回头，口碑好，靠回头客吃饭"],
+    ["新品新货到店", "新到的货摆整齐，挨个拍特写，最后拍全景",
+     "新品刚到店，款式多，欢迎来挑"],
+    ["今日特价", "特价商品和价格牌特写，再拍店面门头",
+     "今日特价，数量不多，先到先得"],
+    ["店面环境展示", "从门口慢慢走到店里，拍全景和细节",
+     "店面干净整洁，位置好找，停车方便"],
+    ["忙碌日常", "店员干活、打包、接待顾客的片段",
+     "生意忙碌，服务周到，老顾客都认准这里"],
+  ],
+  "餐饮": [
+    ["后厨现做", "师傅切菜、下锅、颠勺的特写，拍出锅气",
+     "现点现做，不用预制菜，锅气足"],
+    ["招牌菜特写", "招牌菜端上桌，拍热气、拉丝、浇汁的瞬间",
+     "招牌菜分量足，味道好，老顾客必点"],
+    ["老板试吃", "老板夹一筷子尝一口，竖个大拇指",
+     "老板自己天天吃，食材新鲜放心"],
+    ["食材展示", "当天进的新鲜食材，肉和菜的特写",
+     "食材当天采购，新鲜看得见"],
+    ["饭点人气", "店里坐满、门口等位的画面",
+     "饭点人气旺，本地人都爱来"],
+    ["套餐优惠", "满满一桌菜拍全景，再逐个特写",
+     "双人套餐划算，吃饱吃好不贵"],
+  ],
+  "理发": [
+    ["剪发前后对比", "剪之前同一角度拍一张，剪完再拍一张",
+     "剪完像换了个人，老师傅手艺好"],
+    ["烫染过程", "上药水、卷杠、冲水、吹造型的片段",
+     "烫染不伤发，颜色正，显白"],
+    ["老师傅手艺", "剪刀特写、推子走线的近景",
+     "老师傅干了十几年，剪得细致"],
+    ["新发型推荐", "新发型多角度展示，正面侧面背面",
+     "今年流行发型，适合各种脸型"],
+    ["店内环境", "镜子、座椅、洗头区慢慢扫一圈",
+     "环境干净，洗剪吹一条龙，不推销不办卡"],
+    ["儿童剪发", "小朋友乖乖剪发、剪完开心的样子",
+     "小朋友剪发有耐心，不哭不闹"],
+  ],
+  "服装": [
+    ["新款上身", "模特或店员穿上新款，慢慢转一圈",
+     "新款刚到，上身效果好，显瘦显高"],
+    ["一衣多穿", "同一件衣服搭出三套，逐套展示",
+     "一件衣服多种搭法，百搭不挑人"],
+    ["面料特写", "手摸面料、拉扯看弹性、拍走线",
+     "面料舒服，做工细致，不起球"],
+    ["清仓特价", "特价区全景、吊牌价格特写",
+     "换季清仓，价格实在，捡漏趁早"],
+    ["店主穿搭分享", "店主穿店里的衣服出镜介绍",
+     "店主自己天天穿，款式都是挑过的"],
+    ["顾客试穿", "顾客试穿照镜子（先征得同意）",
+     "顾客试穿都说好，尺码齐全"],
+  ],
+  "建材": [
+    ["样板间展示", "样板间全景，慢慢推近看细节",
+     "样板间实景，装出来就是这个效果"],
+    ["材料对比", "好材料和差材料放一起，比厚度比质感",
+     "材料真材实料，耐用不过时"],
+    ["施工现场", "师傅铺贴、走线、施工的片段",
+     "师傅手艺好，施工规范，不偷工减料"],
+    ["完工交付", "装修好的房子全景，各房间扫一遍",
+     "刚交付的工地，业主很满意"],
+    ["老板讲避坑", "老板拿着材料对着镜头讲",
+     "老板教你选材料避坑，不花冤枉钱"],
+    ["仓库现货", "仓库货架、整齐的库存全景",
+     "现货充足，送货上门，价格实在"],
+  ],
+  "汽修": [
+    ["维修过程", "升降机升起、拆轮胎、换机油的片段",
+     "维修透明，旧件给车主看，不乱收费"],
+    ["故障讲解", "师傅指着零件对镜头讲清楚",
+     "师傅讲清楚故障原因，修不修你说了算"],
+    ["保养套餐", "机油、滤芯、检测设备逐个特写",
+     "保养价格透明，用正品机油"],
+    ["老师傅出镜", "师傅干活的特写，工具用得利索",
+     "老师傅修了十几年车，什么车都见过"],
+    ["洗车美容", "打泡沫、冲水、擦干发亮的过程",
+     "洗车仔细，边边角角都干净"],
+    ["救援服务", "救援车、搭电、换备胎的画面",
+     "附近抛锚打电话，随叫随到"],
+  ],
+  "娱乐": [
+    ["包间环境", "包间全景、灯光、沙发慢慢扫",
+     "包间宽敞，音响好，聚会首选"],
+    ["朋友聚会", "大家唱歌、玩游戏、举杯（先征得同意）",
+     "朋友聚会、生日派对都合适"],
+    ["团建活动", "公司团建热闹的场面",
+     "公司团建、部门聚餐，包场优惠"],
+    ["新玩法上线", "新到的游戏机、桌游逐个展示",
+     "新玩法上线，年轻人爱玩"],
+    ["优惠时段", "价目表和包间特写",
+     "下午场特价，学生党划算"],
+    ["生日布置", "气球、蛋糕、布置好的包间",
+     "生日免费布置，仪式感拉满"],
+  ],
+};
+
+const LEARN_TUTORIALS = [
+  ["素材怎么拍才好看",
+   "<b>竖着拍</b>，抖音小红书都是竖屏。<br>" +
+   "<b>光线要好</b>：面对窗户或灯光拍，别背光，背光脸和货都是黑的。<br>" +
+   "<b>拿稳</b>：双手拿手机，或者靠着墙、桌子，慢慢移动，别晃。<br>" +
+   "<b>每段 5–10 秒</b>，拍 3–8 段就够，特写和全景都拍一点。<br>" +
+   "拍之前<b>擦一下镜头</b>，画面立刻清楚一截。"],
+  ["一条宣传片怎么做出来",
+   "先去<b>档案库</b>填店名、行业、位置，填一次以后不用再填。<br>" +
+   "到<b>素材库</b>上传刚拍的照片视频，写一句需求，选时长，点生成。<br>" +
+   "文案、配音、字幕、音乐都是自动的，等一两分钟就出片。<br>" +
+   "不满意就改一句需求重新生成，每次效果都不一样。"],
+  ["需求怎么写效果好",
+   "写<b>具体的卖点</b>，别写空话。<br>" +
+   "差的写法：「我们店很好，欢迎光临」。<br>" +
+   "好的写法：「老师傅干了十五年，不推销不办卡，剪不好不收钱」。<br>" +
+   "有<b>价格和活动</b>就写清楚，比如「双人套餐 68 元」。一两句就够，不用写长。"],
+  ["AI 口播怎么用",
+   "传一张<b>正脸清楚</b>的照片，就能生成数字人替你说话，文案写 15 秒左右效果最好。<br>" +
+   "加上产品照片，选<b>画中画</b>或<b>切镜头</b>，说话时画面更丰富。<br>" +
+   "生成后点<b>换剪法</b>可以免费换剪辑方式，不用重新花钱生成。<br>" +
+   "只用自己或经过同意的人的照片。"],
+  ["一键生同款怎么用",
+   "在抖音看到同行爆款，点分享<b>复制链接</b>，粘贴到一键生同款里。<br>" +
+   "它会拆解人家的钩子、节奏和文案结构，再套到你的店上。<br>" +
+   "然后用<b>你自己的素材</b>生成，学的是结构，不是搬运人家的画面。"],
+  ["发出去的小技巧",
+   "<b>发布时间</b>：餐饮赶在饭点前一小时，其他行业下班后 7–9 点人最多。<br>" +
+   "<b>标题带地名和行业</b>，比如「XX 县理发店」，附近的人才搜得到。<br>" +
+   "<b>置顶评论</b>写上地址和电话，方便顾客找过来。<br>" +
+   "每天发一条，比一周攒七条一起发效果好。抖音、小红书、朋友圈可以同步发同一条。"],
+];
+
+let learnIndustry = "通用";
+
+function renderLearn() {
+  $("learnChips").innerHTML = Object.keys(LEARN_TOPICS).map(k =>
+    `<button type="button" class="learn-chip${k === learnIndustry ? " on" : ""}"
+       data-learn-ind="${k}">${k}</button>`).join("");
+  document.querySelectorAll("[data-learn-ind]").forEach(b => {
+    b.onclick = () => { learnIndustry = b.dataset.learnInd; renderLearn(); };
+  });
+  $("learnTopicList").innerHTML = (LEARN_TOPICS[learnIndustry] || []).map(
+    ([title, shoot, need]) => `
+    <div class="topic">
+      <div class="tt">${esc(title)}</div>
+      <div class="ts"><b>拍什么：</b>${esc(shoot)}</div>
+      <div class="row"><button type="button" class="btn-sec"
+        data-learn-use="${esc(need)}">用这个选题</button></div>
+    </div>`).join("");
+  document.querySelectorAll("[data-learn-use]").forEach(b => {
+    b.onclick = () => {
+      customScript = "";
+      $("need").value = b.dataset.learnUse;
+      showView("media");
+    };
+  });
+  $("learnTutorials").innerHTML = LEARN_TUTORIALS.map(([t, body]) => `
+    <details class="tut"><summary>${esc(t)}</summary>
+    <div class="tb">${body}</div></details>`).join("");
+}
+
+document.querySelectorAll("#learnSeg button").forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll("#learnSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+    $("learnTopics").classList.toggle("hidden", b.dataset.v !== "topics");
+    $("learnTutorials").classList.toggle("hidden",
+                                         b.dataset.v !== "tutorials");
+  };
+});
+renderLearn();
+
 init();
 </script>
 </body>
