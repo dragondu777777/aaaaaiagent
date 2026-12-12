@@ -769,11 +769,6 @@
       <span id="tkFileProg" style="font-size:13px;color:var(--sub)"></span>
     </div>
   </div>
-  <div class="card">
-    <div class="step"><span class="n">2</span><span class="t">选个行业模板直接套</span>
-      <span class="hint">不想拆视频，就用模板</span></div>
-    <button type="button" class="btn-sec" data-view="templates">去挑模板 &gt;</button>
-  </div>
   <div class="card hidden" id="tkResult">
     <div class="step"><span class="n">✓</span><span class="t">拆解完成</span></div>
     <div style="display:flex;gap:10px;margin-top:8px">
@@ -1015,7 +1010,7 @@
   </div>
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">上传单品图</span>
-      <span class="hint">3–8 张，每件 2.5 秒，配音乐就能发</span></div>
+      <span class="hint">3–8 张，配音乐就能发</span></div>
     <div class="mt">
       <input type="file" id="colFiles" accept="image/*" multiple class="filepick-input">
       <label class="filepick" for="colFiles">
@@ -1079,7 +1074,7 @@
         <button type="button" data-v="local" class="on">本地版 · 免费</button>
         <button type="button" data-v="ai">AI 设计版 · 约 ¥0.2–0.3</button>
       </div>
-      <div class="hint hidden" id="poAiHint" style="font-size:12.5px;color:var(--faint);margin-top:6px">AI 整张设计，十几秒一张；文字偶尔会错，错了点“换一张”重出</div>
+      <div class="hint hidden" id="poAiHint" style="font-size:12.5px;color:var(--faint);margin-top:6px">AI 整张设计，十几秒一张</div>
       <div class="hint hidden" id="poNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px">AI 设计版还没法用：方舟 key 没配好（换装能用就能用）</div></div>
     <div class="mt"><div class="lbl">标题（必填）</div>
       <input type="text" id="poTitle" placeholder="例如：冬季上新 / 招牌红烧肉 38 元" maxlength="40"></div>
@@ -1115,8 +1110,6 @@
   <div class="card">
     <div class="step"><span class="n">1</span><span class="t">上传商品图</span>
       <span class="hint">1 张，拍得越清楚效果越好</span></div>
-    <div class="mt"><div class="lbl">生成引擎</div>
-      <div class="seg" id="vgProviderSeg"></div></div>
     <div class="mt">
       <input type="file" id="vgFile" accept="image/*" class="filepick-input" data-fp>
       <label class="filepick" for="vgFile">
@@ -1142,7 +1135,6 @@
     </div>
     <div class="err hidden" id="vgErr"></div>
     <div class="hint hidden" id="vgNoKey" style="font-size:12.5px;color:#dc2626;margin-top:6px"></div>
-    <div style="font-size:12.5px;color:var(--faint);margin-top:6px" id="vgCostLine"></div>
     <div style="font-size:12.5px;color:var(--faint);margin-top:6px">无声（音乐本地加）；商品可能轻微变形，视频里不带文字；视频比例跟随原图，竖着拍就是竖版</div>
   </div>
   <div class="card hidden" id="vgResult">
@@ -2738,7 +2730,7 @@ let vgFile = null;
 let vgMotion = "push";
 let vgDur = 5;
 let vgRes = "720P";
-let vgProvider = "wan";
+let vgProvider = "wan";  /* 生成引擎切换已从页面去掉（2026-12-12），现在只用通义万相；Seedance 后端还留着，要恢复把切换 UI 加回来即可 */
 let vgProviders = null;
 const VG_MOTION_NAMES = {"push": "缓慢推近", "orbit": "环绕展示",
   "closeup": "细节特写", "ambient": "氛围动态"};
@@ -2757,36 +2749,11 @@ function vgProviderInfo() {
   return (vgProviders && vgProviders[vgProvider]) || null;
 }
 
-function renderVgProvider() {
-  const seg = $("vgProviderSeg");
-  seg.innerHTML = "";
-  ["wan", "seedance"].forEach(p => {
-    const info = vgProviders && vgProviders[p];
-    if (!info) return;
-    const b = document.createElement("button");
-    b.type = "button";
-    b.dataset.v = p;
-    b.textContent = info.label;
-    b.classList.toggle("on", p === vgProvider);
-    b.onclick = () => {
-      vgProvider = p;
-      renderVgProvider();
-      applyVgProvider();
-    };
-    seg.appendChild(b);
-  });
-  if (!seg.querySelector(".on")) {
-    const first = seg.querySelector("button");
-    if (first) { first.classList.add("on"); vgProvider = first.dataset.v; }
-  }
-}
-
 function applyVgProvider() {
   const info = vgProviderInfo();
   if (!info) return;
   renderVgRes(info.resolutions || ["720P"]);
   renderVgDur(info.durations || [5]);
-  $("vgCostLine").textContent = info.note || "";
   $("vgNoKey").textContent = VG_NOKEY_TEXT[vgProvider] || "";
   $("vgNoKey").classList.toggle("hidden", !!info.configured);
 }
@@ -2835,9 +2802,8 @@ async function updateVgKeyHint() {
   try {
     const j = await fetchJson("/api/options");
     vgProviders = j.videogen_providers || null;
-    renderVgProvider();
     applyVgProvider();
-  } catch (e) { /* key 状态拿不到不影响页面 */ renderVgProvider(); applyVgProvider(); }
+  } catch (e) { /* key 状态拿不到不影响页面 */ applyVgProvider(); }
 }
 
 $("vgFile").onchange = () => {
