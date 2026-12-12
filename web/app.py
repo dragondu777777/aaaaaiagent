@@ -790,6 +790,21 @@ def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
         set_oral_job(jid, progress=85, message="正在下载视频…")
         raw_path = os.path.join(workdir, "raw.mp4")
         heygen_download(video_url, raw_path)
+        # 原始口播、字幕、产品素材留一份在记录目录里，
+        # 之后「换个剪法」本地重剪，不再调 HeyGen、不花钱
+        try:
+            shutil.copyfile(raw_path, os.path.join(rec_dir, "raw.mp4"))
+            shutil.copyfile(sub, os.path.join(
+                rec_dir, "sub" + os.path.splitext(sub)[1]))
+            if materials:
+                mat_dir = os.path.join(rec_dir, "materials")
+                os.makedirs(mat_dir, exist_ok=True)
+                for mi, m in enumerate(materials):
+                    shutil.copyfile(m, os.path.join(
+                        mat_dir,
+                        f"material_{mi}{os.path.splitext(m)[1]}"))
+        except OSError:
+            pass
         note = ""
         # 产品画面：画中画/切镜头本地合成，失败退回纯口播不丢视频
         composed_path = raw_path
@@ -831,12 +846,129 @@ def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
            "script": script[:60], "voice": voice,
            "avatar_name": shown_name, "note": note,
            "compose": compose_mode if materials else "none",
+           "has_raw": True,
            "created": int(time.time())}
     saved = load_oral_store()
     saved.insert(0, rec)
     save_oral_store(saved[:50])
     set_oral_job(jid, status="done", progress=100,
                  message="生成完成", record_id=rid)
+
+
+def _oral_record_sources(rid):
+    """找一条口播记录留下的原始口播/字幕/产品素材。
+    新记录在记录目录根下，老记录在 work/ 里，都认。"""
+    rec_dir = os.path.join(ORAL_DIR, rid)
+    raw = os.path.join(rec_dir, "raw.mp4")
+    if not os.path.exists(raw):
+        raw = os.path.join(rec_dir, "work", "raw.mp4")
+    if not os.path.exists(raw):
+        return None, None, []
+    sub = None
+    for cand_dir in (rec_dir, os.path.join(rec_dir, "work")):
+        if os.path.isdir(cand_dir):
+            for name in sorted(os.listdir(cand_dir)):
+                if name.startswith("sub.") or name.endswith(
+                        (".srt", ".ass")):
+                    sub = os.path.join(cand_dir, name)
+                    break
+        if sub:
+            break
+    materials = []
+    mat_dir = os.path.join(rec_dir, "materials")
+    if os.path.isdir(mat_dir):
+        materials = [os.path.join(mat_dir, n)
+                     for n in sorted(os.listdir(mat_dir))]
+    if not materials:
+        work = os.path.join(rec_dir, "work")
+        if os.path.isdir(work):
+            materials = [os.path.join(work, n)
+                         for n in sorted(os.listdir(work))
+                         if n.startswith("material_")]
+    return raw, sub, materials
+
+
+def run_oral_recompose_job(jid, source_rec, compose_mode, burn_subs,
+                           new_materials):
+    """换个剪法：拿已生成的原始口播本地重剪（画中画/切镜头/纯口播），
+    不调 HeyGen、不花钱。结果存成一条新记录，旧版保留。"""
+    label = {"pip": "画中画", "cut": "切镜头"}.get(compose_mode,
+                                                   "纯口播")
+    set_oral_job(jid, status="running", progress=10,
+                 message=f"正在重剪成{label}…")
+    rid = uuid.uuid4().hex[:12]
+    rec_dir = os.path.join(ORAL_DIR, rid)
+    workdir = os.path.join(rec_dir, "work")
+    os.makedirs(workdir, exist_ok=True)
+    out_path = os.path.join(rec_dir, "video.mp4")
+    try:
+        raw, sub, materials = _oral_record_sources(source_rec["id"])
+        if not raw:
+            raise RuntimeError(
+                "这条没有留原始口播，没法换剪法，重新生成一条吧")
+        if new_materials:
+            materials = new_materials
+        if compose_mode in ("pip", "cut") and not materials:
+            raise RuntimeError(
+                "没有产品素材：传几个产品照片/视频，或者选纯口播")
+        if compose_mode == "cut" and not sub:
+            raise RuntimeError("这条没有留字幕时间，切不了镜头")
+        # 原始口播/字幕/素材复制到新记录，删旧版不影响新版
+        shutil.copyfile(raw, os.path.join(rec_dir, "raw.mp4"))
+        if sub:
+            shutil.copyfile(sub, os.path.join(
+                rec_dir, "sub" + os.path.splitext(sub)[1]))
+        if materials:
+            mat_dir = os.path.join(rec_dir, "materials")
+            os.makedirs(mat_dir, exist_ok=True)
+            copied = []
+            for mi, m in enumerate(materials):
+                dst = os.path.join(
+                    mat_dir, f"material_{mi}{os.path.splitext(m)[1]}")
+                shutil.copyfile(m, dst)
+                copied.append(dst)
+            materials = copied
+        raw_local = os.path.join(rec_dir, "raw.mp4")
+        composed_path = raw_local
+        note = ""
+        if compose_mode in ("pip", "cut"):
+            cand = os.path.join(workdir, "composed.mp4")
+            if compose_mode == "pip":
+                oral_compose_pip(raw_local, materials, workdir, cand)
+            else:
+                oral_compose_cut(raw_local, materials, sub, workdir,
+                                 cand)
+            composed_path = cand
+        if burn_subs and sub:
+            set_oral_job(jid, progress=80, message="正在烧字幕…")
+            try:
+                burn_subtitles(composed_path, sub, workdir, out_path)
+            except BaseException as e:  # noqa
+                shutil.copyfile(composed_path, out_path)
+                note = f"字幕没烧上，先给无字幕版（{e}）"
+        else:
+            shutil.copyfile(composed_path, out_path)
+    except BaseException as e:  # noqa
+        log_traceback("oral-recompose")
+        shutil.rmtree(rec_dir, ignore_errors=True)
+        shutil.rmtree(os.path.join(ORAL_DIR, jid), ignore_errors=True)
+        set_oral_job(jid, status="error", progress=0,
+                     message=f"换剪法失败：{e}")
+        return
+    dur = _probe_seconds(out_path) or source_rec.get("duration") or 0
+    rec = {"id": rid, "video": "video.mp4",
+           "duration": round(float(dur), 1),
+           "script": source_rec.get("script") or "",
+           "voice": source_rec.get("voice") or "",
+           "avatar_name": source_rec.get("avatar_name") or "数字人",
+           "note": note, "compose": compose_mode, "has_raw": True,
+           "created": int(time.time())}
+    saved = load_oral_store()
+    saved.insert(0, rec)
+    save_oral_store(saved[:50])
+    shutil.rmtree(os.path.join(ORAL_DIR, jid), ignore_errors=True)
+    set_oral_job(jid, status="done", progress=100,
+                 message="重剪完成", record_id=rid)
 
 
 # ---------- AI 换装：Seedream 模特生成与试穿任务 ----------
@@ -2666,6 +2798,52 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(os.path.join(ORAL_DIR, rid),
                           ignore_errors=True)
             return self.send_json({"ok": True})
+        if path == "/api/oral/recompose":
+            body = self.read_body()
+            if body is None:
+                return self.send_json({"error": "文件太大或为空"}, 413)
+            try:
+                fields, files = parse_multipart(
+                    body, self.headers.get("Content-Type", ""))
+            except Exception as e:  # noqa
+                return self.send_json({"error": f"上传解析失败：{e}"}, 400)
+            source_id = (fields.get("record_id") or "").strip()
+            source_rec = next(
+                (x for x in load_oral_store()
+                 if str(x.get("id")) == source_id), None)
+            if not source_rec:
+                return self.send_json({"error": "这条口播不存在了"}, 400)
+            compose_mode = (fields.get("compose_mode")
+                            or "pip").strip()
+            if compose_mode not in ("none", "pip", "cut"):
+                compose_mode = "pip"
+            burn_subs = (fields.get("burn_subs") or "1").strip() != "0"
+            jid = uuid.uuid4().hex[:12]
+            workdir = os.path.join(ORAL_DIR, jid, "work")
+            os.makedirs(workdir, exist_ok=True)
+            new_materials = []
+            mat_files = [x for x in files if x[0] == "materials"][:6]
+            for mi, (_, m_name, m_data) in enumerate(mat_files):
+                m_ext = os.path.splitext(m_name)[1].lower()
+                if m_ext not in (".jpg", ".jpeg", ".png", ".webp",
+                                 ".mp4", ".mov", ".webm", ".m4v"):
+                    return self.send_json(
+                        {"error": "产品素材只支持图片（jpg/png/webp）"
+                                  "和视频（mp4/mov/webm）"}, 400)
+                m_path = os.path.join(workdir, f"new_material_{mi}{m_ext}")
+                with open(m_path, "wb") as fh:
+                    fh.write(m_data)
+                if m_ext in (".jpg", ".jpeg", ".png", ".webp"):
+                    m_path = _downscale_image(m_path)
+                new_materials.append(m_path)
+            set_oral_job(jid, status="queued", progress=0,
+                         message="排队中…", created=time.time())
+            threading.Thread(
+                target=run_oral_recompose_job,
+                args=(jid, source_rec, compose_mode, burn_subs,
+                      new_materials),
+                daemon=True).start()
+            return self.send_json({"id": jid})
         if path == "/api/oral/avatars/delete":
             body = self.read_body()
             if body is None:

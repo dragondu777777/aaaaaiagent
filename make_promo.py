@@ -3989,7 +3989,9 @@ def oral_compose_cut(person_video, materials, sub_path, workdir,
         slots.append((start, max(end, start + 0.1)))
     kinds = []
     for i in range(len(slots)):
-        if i == 0 or i == len(slots) - 1:
+        if i == 0:
+            kinds.append("person")
+        elif i == len(slots) - 1 and len(slots) > 2:
             kinds.append("person")
         else:
             kinds.append("product" if i % 2 == 1 else "person")
