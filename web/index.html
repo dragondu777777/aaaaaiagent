@@ -765,6 +765,25 @@
         <button type="button" data-v="high">活泼</button>
       </div>
       <div style="font-size:12px;color:var(--faint);margin-top:6px">活泼头手都动得多，头容易晃、嘴张得大；稳重最安静</div></div>
+  </div>
+  <div class="card">
+    <div class="step"><span class="n">3</span><span class="t">产品画面（可选）</span>
+      <span class="hint">不传就只出口播</span></div>
+    <div class="mt">
+      <input type="file" id="oralMaterials" accept="image/*,video/*" multiple class="filepick-input" data-fp>
+      <label class="filepick" for="oralMaterials">
+        <span class="fp-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 4.5-4.5 3 3L16 11l4 4"/></svg></span>
+        <span class="fp-tx"><b>点击选择产品照片/视频</b><i class="fp-name">未选择文件</i></span>
+      </label>
+    </div>
+    <div class="mt" id="oralMatPreview"></div>
+    <div class="mt"><div class="lbl">产品画面怎么加</div>
+      <div class="seg" id="oralComposeSeg">
+        <button type="button" data-v="pip" class="on">画中画</button>
+        <button type="button" data-v="cut">切镜头</button>
+        <button type="button" data-v="none">不加</button>
+      </div>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">画中画：产品全屏，数字人在右下角；切镜头：数字人和产品画面按句子切换</div></div>
     <div class="row" style="margin-top:12px;display:flex;gap:8px;align-items:center">
       <button type="button" class="btn-pri" id="oralGo">生成口播视频</button>
       <span id="oralProg" style="font-size:13px;color:var(--sub)"></span>
@@ -2903,6 +2922,40 @@ $("vgGo").onclick = async () => {
 let oralFile = null;
 let oralAvatarId = "";  /* 选中的已建数字人（本地 id），空 = 用新照片建 */
 let oralExpr = "medium";  /* 动作幅度：low 稳重 / medium 自然 / high 活泼 */
+let oralMaterials = [];  /* 产品素材文件（画中画/切镜头用） */
+let oralCompose = "pip";  /* pip 画中画 / cut 切镜头 / none 不加 */
+
+document.querySelectorAll("#oralComposeSeg button").forEach(b => {
+  b.onclick = () => {
+    oralCompose = b.dataset.v;
+    document.querySelectorAll("#oralComposeSeg button").forEach(x =>
+      x.classList.toggle("on", x === b));
+  };
+});
+
+function renderOralMaterials() {
+  $("oralMatPreview").innerHTML = oralMaterials.length ? `
+    <div style="display:flex;gap:8px;flex-wrap:wrap">` +
+    oralMaterials.map((f, i) => `
+      <div style="position:relative;width:64px">
+        ${f.type.startsWith("video/")
+          ? `<video src="${URL.createObjectURL(f)}" style="width:64px;height:86px;object-fit:cover;border-radius:8px;background:#000" muted></video>`
+          : `<img src="${URL.createObjectURL(f)}" style="width:64px;height:86px;object-fit:cover;border-radius:8px" alt="">`}
+        <button type="button" data-oral-mat-del="${i}"
+          style="position:absolute;top:-6px;right:-6px;width:20px;height:20px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:12px;line-height:1;cursor:pointer">×</button>
+      </div>`).join("") + `</div>` : "";
+  document.querySelectorAll("[data-oral-mat-del]").forEach(b => {
+    b.onclick = () => {
+      oralMaterials.splice(Number(b.dataset.oralMatDel), 1);
+      renderOralMaterials();
+    };
+  });
+}
+
+$("oralMaterials").onchange = () => {
+  oralMaterials = [...$("oralMaterials").files].slice(0, 6);
+  renderOralMaterials();
+};
 
 document.querySelectorAll("#oralExprSeg button").forEach(b => {
   b.onclick = () => {
@@ -3055,6 +3108,8 @@ $("oralGo").onclick = async () => {
     fd.append("voice", $("oralVoice").value || voice);
     fd.append("burn_subs", $("oralBurnSubs").checked ? "1" : "0");
     fd.append("expressiveness", oralExpr);
+    fd.append("compose_mode", oralMaterials.length ? oralCompose : "none");
+    oralMaterials.forEach(f => fd.append("materials", f));
     const r = await fetch("/api/oral/generate", {method: "POST", body: fd});
     const j = await readJson(r);
     if (!r.ok) throw new Error(j.error || "提交失败");

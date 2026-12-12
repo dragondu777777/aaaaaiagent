@@ -3834,6 +3834,188 @@ def burn_subtitles(video_path, sub_path, workdir, out_path, shop=None):
     return out_path, style, font_key
 
 
+# ---------- 口播 + 产品画面：画中画 / 切镜头（本地合成，不花 API 钱） ----------
+# dragon 2026-12-12 选定：口播时背景能变、能剪入产品画面。
+# 画中画：产品素材全屏轮播，数字人缩小放右下角（白边框，避开字幕区）；
+# 切镜头：按配音句子在数字人和产品画面之间切换，声音不断。
+# 两种都保留数字人视频的原声，产品素材静音；合成失败调用方退回纯口播。
+
+def _oral_run_ffmpeg(cmd, what):
+    r = subprocess.run(cmd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", cwd=BASE)
+    if r.returncode != 0:
+        raise RuntimeError(f"{what}失败：" + (r.stderr or "")[-500:])
+
+
+def _oral_material_segment(src, dur, workdir, idx):
+    """产品素材做成 720x1280 无声片段：照片缓慢推近，视频裁满画幅
+    （不够长就循环）。"""
+    out = os.path.join(workdir, f"oral_seg_{idx}.mp4")
+    ext = os.path.splitext(src)[1].lower()
+    if ext in VIDEO_EXTS:
+        cmd = [FFMPEG, "-y", "-stream_loop", "-1", "-i", rel(src),
+               "-t", f"{dur:.3f}",
+               "-vf", "scale=720:1280:force_original_aspect_ratio="
+                      "increase,crop=720:1280,fps=30,setsar=1",
+               "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+               "-r", "30", rel(out)]
+    else:
+        frames = max(1, int(round(dur * 30)))
+        cmd = [FFMPEG, "-y", "-i", rel(src),
+               "-vf", "scale=720:1280:force_original_aspect_ratio="
+                      "increase,crop=720:1280,"
+                      "zoompan=z='min(1+0.0012*on,1.12)':"
+                      f"d={frames}:s=720x1280:fps=30,setsar=1",
+               "-frames:v", str(frames),
+               "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+               "-r", "30", rel(out)]
+    _oral_run_ffmpeg(cmd, "产品素材处理")
+    return out
+
+
+def _oral_concat_segments(seg_paths, audio_src, workdir, out_path):
+    """无声片段拼成一条，再配上数字人视频的原声。"""
+    list_path = os.path.join(workdir, "oral_concat.txt")
+    with open(list_path, "w", encoding="utf-8") as f:
+        for p in seg_paths:
+            f.write(f"file '{os.path.abspath(p)}'\n")
+    silent = os.path.join(workdir, "oral_silent.mp4")
+    _oral_run_ffmpeg(
+        [FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", rel(list_path),
+         "-c", "copy", rel(silent)], "片段拼接")
+    _oral_run_ffmpeg(
+        [FFMPEG, "-y", "-i", rel(silent), "-i", rel(audio_src),
+         "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+         "-c:a", "aac", "-shortest", rel(out_path)], "配原声")
+    return out_path
+
+
+def oral_compose_pip(person_video, materials, workdir, out_path):
+    """画中画：产品素材全屏轮播打底，数字人缩小放右下角。
+    素材平分时长，段间 0.3 秒淡化；数字人带白边框，底边抬到
+    字幕区上方，不挡字幕。"""
+    dur = probe_duration(person_video)
+    if not dur or dur <= 0:
+        raise RuntimeError("读不到口播视频时长")
+    n = len(materials)
+    share = dur / n
+    segs = []
+    for i, src in enumerate(materials):
+        seg_dur = share + (0.3 if i < n - 1 else 0.0)
+        segs.append(_oral_material_segment(src, seg_dur, workdir,
+                                           f"pip{i}"))
+    inputs = []
+    for s in segs:
+        inputs += ["-i", rel(s)]
+    inputs += ["-i", rel(person_video)]
+    parts = []
+    if n == 1:
+        parts.append("[0:v]null[bg]")
+    else:
+        cur = "0:v"
+        cum = share
+        for j in range(1, n):
+            nxt = f"x{j}"
+            parts.append(f"[{cur}][{j}:v]xfade=transition=fade:"
+                         f"duration=0.30:offset={cum:.3f}[{nxt}]")
+            cur = nxt
+            cum += share
+        parts.append(f"[{cur}]null[bg]")
+    parts.append(f"[{n}:v]scale=270:480,pad=276:486:3:3:white[person]")
+    parts.append("[bg][person]overlay=x=W-w-24:y=H-h-340:shortest=1[vout]")
+    _oral_run_ffmpeg(
+        [FFMPEG, "-y", *inputs, "-filter_complex", ";".join(parts),
+         "-map", "[vout]", "-map", f"{n}:a",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
+         "-c:a", "aac", "-t", f"{dur:.3f}", rel(out_path)], "画中画合成")
+    return out_path
+
+
+def _oral_sub_times(sub_path):
+    """从字幕文件读句子时间段 [(start, end), ...]，SRT/ASS 都认。
+    读不到返回 []，调用方退回整条数字人。"""
+    try:
+        text = open(sub_path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return []
+    times = []
+
+    def _ts(s):
+        s = s.strip().replace(",", ".")
+        parts = s.split(":")
+        try:
+            if len(parts) == 3:
+                return (int(parts[0]) * 3600 + int(parts[1]) * 60
+                        + float(parts[2]))
+            if len(parts) == 2:
+                return int(parts[0]) * 60 + float(parts[1])
+        except ValueError:
+            return None
+        return None
+
+    for m in re.finditer(
+            r"(\d+:\d{2}:\d{2}[.,]\d+)\s*-->\s*(\d+:\d{2}:\d{2}[.,]\d+)",
+            text):
+        a, b = _ts(m.group(1)), _ts(m.group(2))
+        if a is not None and b is not None and b > a:
+            times.append((a, b))
+    if times:
+        return times
+    for line in text.splitlines():
+        if line.startswith("Dialogue:"):
+            fields = line.split(",", 9)
+            if len(fields) >= 3:
+                a, b = _ts(fields[1]), _ts(fields[2])
+                if a is not None and b is not None and b > a:
+                    times.append((a, b))
+    return times
+
+
+def oral_compose_cut(person_video, materials, sub_path, workdir,
+                     out_path):
+    """切镜头：按配音句子在数字人和产品画面间切换，声音不断。
+    第一句和最后一句是数字人，中间交替；产品素材轮着用。"""
+    dur = probe_duration(person_video)
+    if not dur or dur <= 0:
+        raise RuntimeError("读不到口播视频时长")
+    times = _oral_sub_times(sub_path)
+    if len(times) < 2:
+        raise RuntimeError("句子太少，切不了镜头")
+    # 句子间隙并入前一句，切点落在句界上，画面不跳
+    slots = []
+    for i, (a, b) in enumerate(times):
+        start = 0.0 if i == 0 else slots[-1][1]
+        end = dur if i == len(times) - 1 else times[i + 1][0]
+        slots.append((start, max(end, start + 0.1)))
+    kinds = []
+    for i in range(len(slots)):
+        if i == 0 or i == len(slots) - 1:
+            kinds.append("person")
+        else:
+            kinds.append("product" if i % 2 == 1 else "person")
+    if "product" not in kinds:
+        raise RuntimeError("句子太少，切不了镜头")
+    segs = []
+    mat_idx = 0
+    for i, ((a, b), kind) in enumerate(zip(slots, kinds)):
+        seg_dur = b - a
+        if kind == "person":
+            seg = os.path.join(workdir, f"oral_seg_cut{i}.mp4")
+            _oral_run_ffmpeg(
+                [FFMPEG, "-y", "-ss", f"{a:.3f}", "-i", rel(person_video),
+                 "-t", f"{seg_dur:.3f}",
+                 "-vf", "scale=720:1280,fps=30,setsar=1",
+                 "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                 "-r", "30", rel(seg)], "切数字人片段")
+            segs.append(seg)
+        else:
+            src = materials[mat_idx % len(materials)]
+            mat_idx += 1
+            segs.append(_oral_material_segment(src, seg_dur, workdir,
+                                               f"cut{i}"))
+    return _oral_concat_segments(segs, person_video, workdir, out_path)
+
+
 POSTER_SIZES = {"3:4": (1080, 1440), "1:1": (1080, 1080)}
 POSTER_PRICE_COLOR = "0xFFE08A"   # 浅金：五种行业底色上都看得清
 

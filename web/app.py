@@ -70,6 +70,7 @@ try:
     from make_promo import heygen_avatar_status, heygen_create_video
     from make_promo import heygen_video_status, heygen_download
     from make_promo import tts as promo_tts, burn_subtitles
+    from make_promo import oral_compose_pip, oral_compose_cut
     EDGE_VOICES = dict(_EV)
     EDGE_VOICE_STYLES = dict(_EVS)
     COSY_VOICES = dict(_CV)
@@ -199,6 +200,12 @@ except Exception:  # noqa
 
     def burn_subtitles(*a, **k):  # noqa
         raise RuntimeError("管线模块加载失败，无法烧字幕")
+
+    def oral_compose_pip(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法做画中画")
+
+    def oral_compose_cut(*a, **k):  # noqa
+        raise RuntimeError("管线模块加载失败，无法切镜头")
 
     VIDEOGEN_MOTIONS = {}
 ALL_VOICES = {**VOICES, **EDGE_VOICES}
@@ -701,7 +708,8 @@ def save_oral_avatars(items):
 
 
 def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
-                 voice, burn_subs, expressiveness="medium"):
+                 voice, burn_subs, expressiveness="medium",
+                 materials=None, compose_mode="none"):
     """口播在后台线程跑：配音 → （建数字人）→ 提交 → 轮询 → 下载
     → 烧字幕。avatar_rec 有值就复用已建好的数字人，不重复收费；
     新照片先按内容哈希找已建的，找不到才新建并存下来。"""
@@ -783,16 +791,34 @@ def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
         raw_path = os.path.join(workdir, "raw.mp4")
         heygen_download(video_url, raw_path)
         note = ""
-        if burn_subs:
-            set_oral_job(jid, progress=92, message="正在烧字幕…")
+        # 产品画面：画中画/切镜头本地合成，失败退回纯口播不丢视频
+        composed_path = raw_path
+        if compose_mode in ("pip", "cut") and materials:
+            label = "画中画" if compose_mode == "pip" else "切镜头"
+            set_oral_job(jid, progress=90,
+                         message=f"正在合成{label}…")
             try:
-                burn_subtitles(raw_path, sub, workdir, out_path)
+                cand = os.path.join(workdir, "composed.mp4")
+                if compose_mode == "pip":
+                    oral_compose_pip(raw_path, materials, workdir,
+                                     cand)
+                else:
+                    oral_compose_cut(raw_path, materials, sub,
+                                     workdir, cand)
+                composed_path = cand
+            except BaseException as e:  # noqa
+                note = f"{label}没合成上，先给纯口播版（{e}）"
+        if burn_subs:
+            set_oral_job(jid, progress=95, message="正在烧字幕…")
+            try:
+                burn_subtitles(composed_path, sub, workdir, out_path)
             except BaseException as e:  # noqa
                 # 字幕烧不上也不能丢视频：钱已经花了，先给无字幕版
-                shutil.copyfile(raw_path, out_path)
-                note = f"字幕没烧上，先给无字幕版（{e}）"
+                shutil.copyfile(composed_path, out_path)
+                note = (note + "；" if note else "") + \
+                    f"字幕没烧上，先给无字幕版（{e}）"
         else:
-            shutil.copyfile(raw_path, out_path)
+            shutil.copyfile(composed_path, out_path)
     except BaseException as e:  # noqa
         log_traceback("oral")
         shutil.rmtree(rec_dir, ignore_errors=True)
@@ -804,6 +830,7 @@ def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
            "duration": round(real_dur, 1),
            "script": script[:60], "voice": voice,
            "avatar_name": shown_name, "note": note,
+           "compose": compose_mode if materials else "none",
            "created": int(time.time())}
     saved = load_oral_store()
     saved.insert(0, rec)
@@ -2593,12 +2620,35 @@ class Handler(BaseHTTPRequestHandler):
                 with open(photo_path, "wb") as fh:
                     fh.write(img_data)
                 photo_path = _downscale_image(photo_path)
+            # 产品素材（可选）：画中画/切镜头用，最多 6 个
+            compose_mode = (fields.get("compose_mode")
+                            or "none").strip()
+            if compose_mode not in ("none", "pip", "cut"):
+                compose_mode = "none"
+            materials = []
+            mat_files = [x for x in files if x[0] == "materials"][:6]
+            for mi, (_, m_name, m_data) in enumerate(mat_files):
+                m_ext = os.path.splitext(m_name)[1].lower()
+                if m_ext not in (".jpg", ".jpeg", ".png", ".webp",
+                                 ".mp4", ".mov", ".webm", ".m4v"):
+                    return self.send_json(
+                        {"error": "产品素材只支持图片（jpg/png/webp）"
+                                  "和视频（mp4/mov/webm）"}, 400)
+                m_path = os.path.join(workdir, f"material_{mi}{m_ext}")
+                with open(m_path, "wb") as fh:
+                    fh.write(m_data)
+                if m_ext in (".jpg", ".jpeg", ".png", ".webp"):
+                    m_path = _downscale_image(m_path)
+                materials.append(m_path)
+            if compose_mode != "none" and not materials:
+                compose_mode = "none"
             set_oral_job(jid, status="queued", progress=0,
                          message="排队中…", created=time.time())
             threading.Thread(
                 target=run_oral_job,
                 args=(jid, photo_path, avatar_rec, avatar_name,
-                      script, voice, burn_subs, expressiveness),
+                      script, voice, burn_subs, expressiveness,
+                      materials, compose_mode),
                 daemon=True).start()
             return self.send_json({"id": jid})
         if path == "/api/oral/delete":
