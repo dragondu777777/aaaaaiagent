@@ -4002,33 +4002,39 @@ def _oral_sub_times(sub_path):
 
 def oral_compose_cut(person_video, materials, sub_path, workdir,
                      out_path):
-    """切镜头：按配音句子在数字人和产品画面间切换，声音不断。
-    第一句和最后一句是数字人，中间交替；产品素材轮着用。"""
+    """切镜头：开头数字人出镜 2-4 秒，中间全是产品画面，
+    结尾切回数字人，声音不断。切点优先落在句界上。"""
     dur = probe_duration(person_video)
     if not dur or dur <= 0:
         raise RuntimeError("读不到口播视频时长")
+    if dur < 4.5:
+        raise RuntimeError("视频太短，切不了镜头")
     times = _oral_sub_times(sub_path)
-    if len(times) < 2:
+    if times:
+        # 开头：第一句，控制在 2-4 秒
+        intro_end = min(max(times[0][1], 2.0), 4.0)
+        # 结尾：最后一句开始处；只有一句时留最后 3 秒
+        outro_start = times[-1][0] if len(times) > 1 else dur - 3.0
+    else:
+        intro_end = 3.0
+        outro_start = dur - 3.0
+    # 保证中间产品段至少 1.5 秒、结尾人物段至少 1.5 秒
+    outro_start = min(outro_start, dur - 1.5)
+    if outro_start - intro_end < 1.5:
+        intro_end = max(1.5, outro_start - 1.5)
+    if outro_start - intro_end < 0.5:
         raise RuntimeError("句子太少，切不了镜头")
-    # 句子间隙并入前一句，切点落在句界上，画面不跳
-    slots = []
-    for i, (a, b) in enumerate(times):
-        start = 0.0 if i == 0 else slots[-1][1]
-        end = dur if i == len(times) - 1 else times[i + 1][0]
-        slots.append((start, max(end, start + 0.1)))
-    kinds = []
-    for i in range(len(slots)):
-        if i == 0:
-            kinds.append("person")
-        elif i == len(slots) - 1 and len(slots) > 2:
-            kinds.append("person")
-        else:
-            kinds.append("product" if i % 2 == 1 else "person")
-    if "product" not in kinds:
-        raise RuntimeError("句子太少，切不了镜头")
+    plan = [("person", 0.0, intro_end)]
+    mid = outro_start - intro_end
+    per = mid / len(materials)
+    for mi, src_mat in enumerate(materials):
+        a = intro_end + per * mi
+        b = outro_start if mi == len(materials) - 1 else a + per
+        plan.append(("product", a, b, src_mat))
+    plan.append(("person", outro_start, dur))
     segs = []
-    mat_idx = 0
-    for i, ((a, b), kind) in enumerate(zip(slots, kinds)):
+    for i, item in enumerate(plan):
+        kind, a, b = item[0], item[1], item[2]
         seg_dur = b - a
         if kind == "person":
             seg = os.path.join(workdir, f"oral_seg_cut{i}.mp4")
@@ -4040,12 +4046,9 @@ def oral_compose_cut(person_video, materials, sub_path, workdir,
                  "-r", "30", rel(seg)], "切数字人片段")
             segs.append(seg)
         else:
-            src = materials[mat_idx % len(materials)]
-            mat_idx += 1
-            segs.append(_oral_material_segment(src, seg_dur, workdir,
-                                               f"cut{i}"))
+            segs.append(_oral_material_segment(item[3], seg_dur,
+                                               workdir, f"cut{i}"))
     return _oral_concat_segments(segs, person_video, workdir, out_path)
-
 
 POSTER_SIZES = {"3:4": (1080, 1440), "1:1": (1080, 1080)}
 POSTER_PRICE_COLOR = "0xFFE08A"   # 浅金：五种行业底色上都看得清
