@@ -957,7 +957,6 @@ def run_oral_recompose_job(jid, source_rec, compose_mode, burn_subs,
     except BaseException as e:  # noqa
         log_traceback("oral-recompose")
         shutil.rmtree(rec_dir, ignore_errors=True)
-        shutil.rmtree(os.path.join(ORAL_DIR, jid), ignore_errors=True)
         set_oral_job(jid, status="error", progress=0,
                      message=f"换剪法失败：{e}")
         return
@@ -972,7 +971,6 @@ def run_oral_recompose_job(jid, source_rec, compose_mode, burn_subs,
     saved = load_oral_store()
     saved.insert(0, rec)
     save_oral_store(saved[:50])
-    shutil.rmtree(os.path.join(ORAL_DIR, jid), ignore_errors=True)
     set_oral_job(jid, status="done", progress=100,
                  message="重剪完成", record_id=rid)
 
