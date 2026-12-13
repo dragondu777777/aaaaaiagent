@@ -1933,7 +1933,8 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
     ind1 = (industry or "").split("/")[0]
     if copy_style == "promo":
         quality_note = ""
-    elif ind1 in ("建材",):
+    elif ind1 in ("建材",) or any(
+            k in (industry or "") for k in ("家具", "家电", "家居")):
         quality_note = (
             "写法要有内涵、有高级感，像成熟家居品牌短视频的口播："
             "短句为主，一句一个画面或一个意思，长短错落；克制、留白，"
