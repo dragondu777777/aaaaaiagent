@@ -715,7 +715,7 @@ def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
     新照片先按内容哈希找已建的，找不到才新建并存下来。"""
     set_oral_job(jid, status="running", progress=5,
                  message="正在配音…")
-    rid = uuid.uuid4().hex[:12]
+    rid = jid  # 与上传目录同 id，产品素材天然留在记录里供换剪法用
     rec_dir = os.path.join(ORAL_DIR, rid)
     workdir = os.path.join(rec_dir, "work")
     os.makedirs(workdir, exist_ok=True)
@@ -792,19 +792,24 @@ def run_oral_job(jid, photo_path, avatar_rec, avatar_name, script,
         heygen_download(video_url, raw_path)
         # 原始口播、字幕、产品素材留一份在记录目录里，
         # 之后「换个剪法」本地重剪，不再调 HeyGen、不花钱
-        try:
-            shutil.copyfile(raw_path, os.path.join(rec_dir, "raw.mp4"))
-            shutil.copyfile(sub, os.path.join(
-                rec_dir, "sub" + os.path.splitext(sub)[1]))
-            if materials:
-                mat_dir = os.path.join(rec_dir, "materials")
-                os.makedirs(mat_dir, exist_ok=True)
-                for mi, m in enumerate(materials):
+        for src_f, dst_f in (
+                (raw_path, os.path.join(rec_dir, "raw.mp4")),
+                (sub, os.path.join(
+                    rec_dir, "sub" + os.path.splitext(sub)[1]))):
+            try:
+                shutil.copyfile(src_f, dst_f)
+            except OSError:
+                pass
+        if materials:
+            mat_dir = os.path.join(rec_dir, "materials")
+            os.makedirs(mat_dir, exist_ok=True)
+            for mi, m in enumerate(materials):
+                try:
                     shutil.copyfile(m, os.path.join(
                         mat_dir,
                         f"material_{mi}{os.path.splitext(m)[1]}"))
-        except OSError:
-            pass
+                except OSError:
+                    pass
         note = ""
         # 产品画面：画中画/切镜头本地合成，失败退回纯口播不丢视频
         composed_path = raw_path
@@ -884,7 +889,8 @@ def _oral_record_sources(rid):
         if os.path.isdir(work):
             materials = [os.path.join(work, n)
                          for n in sorted(os.listdir(work))
-                         if n.startswith("material_")]
+                         if n.startswith(("material_",
+                                          "new_material_"))]
     return raw, sub, materials
 
 
@@ -896,7 +902,7 @@ def run_oral_recompose_job(jid, source_rec, compose_mode, burn_subs,
                                                    "纯口播")
     set_oral_job(jid, status="running", progress=10,
                  message=f"正在重剪成{label}…")
-    rid = uuid.uuid4().hex[:12]
+    rid = jid
     rec_dir = os.path.join(ORAL_DIR, rid)
     workdir = os.path.join(rec_dir, "work")
     os.makedirs(workdir, exist_ok=True)
