@@ -3637,19 +3637,18 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         align = random.choice(["center", "left"])
         bg = random.choice(["glass", "naked"])
         scheme = random.choice(HOOK_SCHEMES)
-        # 钩子字体每次随机换：黑体、宋体、小薇、毛笔、行书（5 种）。
-        # 快乐体、得意黑、黄油体、文楷只给下面的字幕用，顶部不用，
-        # 和字幕字体不重复。小薇/毛笔/行书没装时自动跳过，只用装了的；
-        # 衬线没装时只用黑体，保证不报错。
+        # 钩子字体每次随机换，只用整齐醒目的：黑体、宋体、小薇、
+        # 黄油体、得意黑（5 种）。毛笔/行书做标题太乱，2026-12-13
+        # dragon 要求去掉。没装的自动跳过，只用装了的，保证不报错。
         hook_fonts = [(FONT_FILE, "sans")]
         if os.path.exists(SERIF_FONT_FILE):
             hook_fonts.append((SERIF_FONT_FILE, "serif"))
         if os.path.exists(XIAOWEI_FONT_FILE):
             hook_fonts.append((XIAOWEI_FONT_FILE, "xiaowei"))
-        if os.path.exists(MASHANZHENG_FONT_FILE):
-            hook_fonts.append((MASHANZHENG_FONT_FILE, "mashanzheng"))
-        if os.path.exists(ZHIMANGXING_FONT_FILE):
-            hook_fonts.append((ZHIMANGXING_FONT_FILE, "zhimangxing"))
+        if os.path.exists(HUANGYOU_FONT_FILE):
+            hook_fonts.append((HUANGYOU_FONT_FILE, "huangyou"))
+        if os.path.exists(DEYI_FONT_FILE):
+            hook_fonts.append((DEYI_FONT_FILE, "deyi"))
         hook_font, hook_font_label = random.choice(hook_fonts)
         # 行内两段色：每行画两次 drawtext（前半一个色，后半另一个色）。
         # 中文字符等宽 1em，行宽 = 字数 × 字号，位置算得准，不用 PIL
@@ -3657,7 +3656,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         # 玻璃底框：先画一个 drawbox 盖住整行，再贴两段字；
         # 无底框：两段字描边+阴影。
         y1 = 48
-        fs1 = max(30, min(56, 660 // max(len(hook_title[0]), 1)))
+        fs1 = max(34, min(68, 680 // max(len(hook_title[0]), 1)))
         box_h = 24 if bg == "glass" else 0
         l1, b1 = scheme["l1"], scheme["b1"]
         l2, b2 = scheme["l2"], scheme["b2"]
@@ -3698,7 +3697,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
                 kw = dict(box=False, align="left", x_margin=xa,
                           fontfile=hook_font)
                 if bg != "glass":
-                    kw.update(borderw=3, bordercolor=border,
+                    kw.update(borderw=4, bordercolor=border,
                               shadowcolor="0x000000")
                 _append(drawtext_filter(part, y, fs, color, box_color,
                                         workdir, f"hook_{tag}{suffix}.txt",
@@ -3707,7 +3706,7 @@ def assemble(media, voice_wav, sub, bgm, dur, out, workdir,
         _hook_line(hook_title[0], y1, fs1, l1, l2, b1, "1")
         if len(hook_title) > 1:
             y2 = y1 + fs1 + box_h + 16
-            fs2 = max(28, min(46, 660 // max(len(hook_title[1]), 1)))
+            fs2 = max(30, min(56, 680 // max(len(hook_title[1]), 1)))
             _hook_line(hook_title[1], y2, fs2, l2, l1, b2, "2")
         with open(os.path.join(workdir, "hook_style.json"), "w",
                   encoding="utf-8") as f:
