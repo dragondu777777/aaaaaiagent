@@ -330,15 +330,36 @@ BGM_META_FILE = os.path.join(BASE, "bgm", "bgm.json")
 
 
 def load_bgm_meta():
-    """读 bgm.json，返回 {"tracks": [...]}；读不到返回空表。"""
+    """读 bgm.json，返回 {"tracks": [...]}；读不到返回空表。
+    bgm 文件夹里手动放的音频（不在 bgm.json 里的）也自动纳入曲库，
+    情绪按文件名前缀推断（light_/calm_/lively_/warm_/grand_/
+    romantic_），没有前缀的算自定义，AI 配乐时一并考虑。"""
+    data = {"tracks": []}
     try:
         with open(BGM_META_FILE, encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get("tracks"), list):
-            return data
+            loaded = json.load(f)
+        if isinstance(loaded, dict) and isinstance(
+                loaded.get("tracks"), list):
+            data = loaded
     except Exception:
         pass
-    return {"tracks": []}
+    known = {t.get("file") for t in data["tracks"]}
+    bgm_dir = os.path.join(BASE, "bgm")
+    if os.path.isdir(bgm_dir):
+        for name in sorted(os.listdir(bgm_dir)):
+            if name in known or not name.lower().endswith(
+                    (".mp3", ".wav", ".m4a", ".ogg", ".flac")):
+                continue
+            prefix = name.split("_", 1)[0].lower()
+            mood = prefix if prefix in BGM_STYLES else "custom"
+            data["tracks"].append({
+                "file": name,
+                "name": os.path.splitext(name)[0],
+                "mood": mood,
+                "mood_label": BGM_STYLES.get(mood, "自定义"),
+                "industries": [],
+            })
+    return data
 
 
 def pick_bgm_auto(industry, need, script, dur, workdir):
@@ -1840,8 +1861,10 @@ COPY_STYLES = {
 COPY_STYLE_NOTES = {
     "visit": "",
     "owner": ("写成店主自述：第一人称“我/我们”，像店主面对面跟顾客说话。"
-              "讲自己做这行/这家店的理念和用心，讲产品怎么让人过得更舒服，"
-              "带点温度和情怀，不要像第三方探店那样说“这家店”。"),
+              "先讲理念和生活，再讲产品——产品是配角，人的日子是主角。"
+              "多用排比推进，比如“一张舒服的沙发，能留住一家人的聊天时间”"
+              "这种“一件东西 + 它装下的生活”的句式，结尾落在情感上，"
+              "最后轻轻邀约一句，不要叫卖，不要像第三方探店那样说“这家店”。"),
     "promo": ("写成优惠促销口播：重点突出价格、优惠、活动和限时感，"
               "让听的人觉得现在来最划算、有便宜可占，最后用明确的行动号召"
               "收尾（比如“这几天来”“先到先得”）。价格和优惠只写商家给出的，"
@@ -1872,7 +1895,16 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
     if d not in DURATIONS:
         d = 30
     target = duration_words(d)
-    if d <= 20:
+    if copy_style in ("owner", "product") and style != "dialog":
+        # 高级感结构：理念/场景优先，价格只在商家给了才轻轻带一句
+        if d <= 20:
+            structure = "理念钩子→一个生活场景→轻轻邀约"
+        elif d <= 30:
+            structure = "理念钩子→两三个生活场景排比→情感落点→轻轻邀约"
+        else:
+            structure = ("理念钩子→生活场景排比展开→讲清用心和细节"
+                         "→情感落点→轻轻邀约")
+    elif d <= 20:
         structure = "钩子→核心卖点→行动号召，只写最关键的一两个卖点"
     elif d <= 30:
         structure = "钩子→卖点→价格→行动号召"
@@ -1896,11 +1928,21 @@ def doubao_script_and_titles(key, endpoint, shop, need, industry, price,
         visual_note = ("画面里实际有的东西：" + "、".join(visual_tags) +
                        "。写文案时优先提到画面里有的东西，句子要能对应上"
                        "画面，不要写画面里没有的东西。")
+    quality_note = (
+        "写法要高级、有画面感，像成熟品牌短视频的口播：短句为主，"
+        "一句一个画面或一个意思，长短错落；写具体的生活场景和人的感受，"
+        "不堆形容词，禁止“高端大气上档次”“品质卓越”“物超所值”这类空话；"
+        "善用排比和对仗推进；先讲人讲生活、再讲产品。"
+        "参考这种调子（只学写法，不要抄内容）："
+        "“家具不是把房子填满。一张舒服的沙发，能留住一家人的聊天时间；"
+        "一张合适的餐桌，能装下平常日子的热闹。”"
+        "除优惠促销外不要叫卖腔，不要“快来抢购”“错过后悔”。"
+    ) if copy_style != "promo" else ""
     prompt = (
-        "你是一个本地探店短视频口播文案写手。根据下面商家提供的真实信息，"
+        "你是一个本地商家短视频口播文案写手。根据下面商家提供的真实信息，"
         f"写一段约{target}字的口播文案（控制在 {target - 15}–{target + 15} 字之间），"
         f"结构：{structure}。"
-        + style_note + visual_note +
+        + style_note + quality_note + visual_note +
         "硬性要求：只能使用下面给出的信息，禁止编造价格、优惠、地址、"
         "没提到的服务；口语化、适合朗读；不要出现括号和舞台说明。"
         f"店名「{shop}」是完整名称，写进文案时保持它完整出现，不要把它"
